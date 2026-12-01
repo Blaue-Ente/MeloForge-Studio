@@ -123,6 +123,9 @@ class AtelierVideoRequest(BaseModel):
     local_only: bool = False
     budget_usd: float = Field(default=1.05, ge=0, le=20)
     notes: str = Field(default="", max_length=1000)
+    # Which host renders the moving shots (None = Atelier's default, fal). The other host is the automatic backup.
+    video_provider: Literal["fal", "novita"] | None = None
+    video_model: str | None = Field(default=None, max_length=120)
 
 
 class LyricsEdit(BaseModel):
