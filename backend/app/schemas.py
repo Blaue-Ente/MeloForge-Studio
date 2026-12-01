@@ -144,7 +144,9 @@ class VisualizerRequest(BaseModel):
 
 
 class ProviderConfigUpdate(BaseModel):
-    provider: Literal["openrouter", "novita", "nvidia", "huggingface"]
+    provider: Literal["openrouter", "novita", "nvidia", "huggingface", "custom"]
+    # Own OpenAI-compatible endpoint only (provider "custom"), e.g. https://...modal.direct/v1
+    base_url: AnyHttpUrl | None = None
     # Empty = keep the key already stored for this provider (only the model/prices change).
     api_key: str | None = Field(default=None, max_length=500)
     model: str = Field(min_length=1, max_length=180)
@@ -171,6 +173,8 @@ class RuntimeSettingsUpdate(BaseModel):
     max_task_budget_usd: float | None = Field(default=None, ge=0.1, le=100)
     allow_cloud_fallback: bool | None = None
     atelier_base_url: str | None = Field(default=None, max_length=200, pattern=r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?/?$")
+    primary_cloud_provider: Literal["openrouter", "novita", "nvidia", "huggingface", "custom"] | None = None
+    video_provider: Literal["auto", "novita", "modal"] | None = None
 
 
 class StudioDraftRequest(BaseModel):

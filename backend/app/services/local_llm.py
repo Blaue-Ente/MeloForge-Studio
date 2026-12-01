@@ -17,7 +17,9 @@ import psutil
 from app.config import Settings
 
 logger = logging.getLogger("meloforge.local_llm")
-PREFERRED = ("qwen2.5:7b", "qwen2.5:14b", "qwen3:8b", "llama3.1:8b", "gemma2:9b", "qwen2.5:3b", "llama3.2:3b", "qwen3:4b")
+# Best first. The qwen3 tiers are what onboarding installs; older models stay as fallbacks.
+PREFERRED = ("qwen3:14b", "qwen3:8b", "qwen2.5:14b", "qwen2.5:7b", "llama3.1:8b", "gemma2:9b", "qwen3:4b",
+             "qwen2.5:3b", "llama3.2:3b", "qwen3:1.7b")
 _SKIP = ("embed", "coder", "code", "vision", "whisper")
 
 
@@ -42,12 +44,17 @@ def list_models(base_url: str, timeout: float = 2.5) -> list[dict] | None:
     return models
 
 
-def pick_model(models: list[dict], free_ram_gb: float | None = None) -> str | None:
-    """Best preferred model that fits in RAM (size + 0.8 GB headroom); else the smallest preferred one."""
+def pick_model(models: list[dict], free_ram_gb: float | None = None, preferred: str | None = None) -> str | None:
+    """The model the user chose when it is installed and fits; else the best preferred model that
+    fits in RAM (size + 0.8 GB headroom); else the smallest one."""
     if not models:
         return None
     by_name = {m["name"]: m for m in models}
-    ranked = [by_name[name] for name in PREFERRED if name in by_name] or sorted(models, key=lambda m: -m["size_gb"])
+    chosen = by_name.get(preferred or "")
+    if chosen and (free_ram_gb is None or chosen["size_gb"] + 0.8 <= free_ram_gb):
+        return chosen["name"]
+    ranked = ([by_name[name] for name in PREFERRED if name in by_name]
+              + sorted((m for m in models if m["name"] not in PREFERRED), key=lambda m: -m["size_gb"]))
     if free_ram_gb is not None:
         fitting = [m for m in ranked if m["size_gb"] + 0.8 <= free_ram_gb]
         if fitting:

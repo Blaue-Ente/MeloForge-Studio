@@ -7,13 +7,15 @@ from typing import Any
 
 from app.config import Settings
 
-_ALLOWED_FIELDS = {"default_mode", "max_task_budget_usd", "allow_cloud_fallback", "atelier_base_url"}
+_ALLOWED_FIELDS = {"default_mode", "max_task_budget_usd", "allow_cloud_fallback", "atelier_base_url",
+                   "primary_cloud_provider", "video_provider"}
 _PROVIDER_FIELDS = {
     "openrouter": {"openrouter_model", "openrouter_input_usd_per_1m", "openrouter_output_usd_per_1m"},
     "novita": {"novita_model", "novita_input_usd_per_1m", "novita_output_usd_per_1m", "novita_video_cost_per_second_usd", "novita_video_model"},
     "nvidia": {"nvidia_model", "nvidia_input_usd_per_1m", "nvidia_output_usd_per_1m"},
     "huggingface": {"hf_model", "hf_input_usd_per_1m", "hf_output_usd_per_1m"},
     "ollama": {"local_llm_enabled", "local_llm_model"},
+    "custom": {"custom_llm_model", "custom_llm_base_url"},
     "ace_step": {"ace_step_enabled", "ace_step_base_url", "ace_step_model", "ace_step_cost_per_second_usd", "ace_step_lm_enabled"},
 }
 
@@ -63,6 +65,13 @@ def public_runtime_preferences(settings: Settings) -> dict[str, Any]:
         "max_task_budget_usd": settings.max_task_budget_usd,
         "allow_cloud_fallback": settings.allow_cloud_fallback,
         "atelier_base_url": settings.atelier_base_url,
+        "primary_cloud_provider": settings.primary_cloud_provider,
+        "video_provider": settings.video_provider,
+        # What the video page can offer (no keys, only whether each service is set up).
+        "video_providers": {
+            "novita": bool(settings.novita_api_key),
+            "modal": bool(settings.modal_video_base_url and settings.modal_video_api_key),
+        },
     }
 
 

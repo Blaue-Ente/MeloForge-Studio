@@ -378,7 +378,10 @@ def _save_state(path: Path, catalog: dict[str, Any], hw: dict[str, Any], results
 
 
 def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, state_path: Path,
-                   env_file: Path, title: str) -> int:
+                   env_file: Path, title: str,
+                   after_env: Callable[[dict[str, str]], None] | None = None) -> int:
+    """`after_env` runs after settings were written, e.g. to drop older values saved by the app's
+    own settings screen that would otherwise keep overriding the new .env values."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
@@ -440,6 +443,8 @@ def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, st
     if env:
         apply_env(env_file, env)
         print(f"\nНастройки записани в {env_file}: {', '.join(env)}")
+        if after_env:
+            after_env(env)
     _save_state(state_path, catalog, hw, results)
     failed = [k for k, v in results.items() if v != "ok"]
     print("\nГотово." if not failed else f"\nГотово, но не се инсталираха: {', '.join(failed)}. Пусни отново, за да опиташ пак.")
@@ -454,7 +459,27 @@ def main(argv: list[str] | None = None) -> int:
     env_file = Path(os.environ.get("MELOFORGE_ENV_FILE") or (profile_env if profile_env.is_file() else root / ".env"))
     data = Path(os.environ.get("MELOFORGE_DATA_DIR") or (home / "data" if home.is_dir() else root / "backend" / "data"))
     return run_onboarding(argv, root=root, catalog_path=here / "local-tools.json",
-                          state_path=data / "onboarding.json", env_file=env_file, title="MeloForge Studio")
+                          state_path=data / "onboarding.json", env_file=env_file, title="MeloForge Studio",
+                          after_env=lambda env: drop_saved_overrides(env, [data, root / "backend" / "data"]))
+
+
+def drop_saved_overrides(env: dict[str, str], data_dirs: list[Path]) -> None:
+    """MeloForge loads provider-settings.json (written by its settings screen) over .env. A value the
+    setup just wrote to .env must win, so the same field is removed from that file."""
+    fields = {key.lower() for key in env}
+    for folder in data_dirs:
+        path = folder / "provider-settings.json"
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(stored, dict):
+            continue
+        cleaned = {provider: {k: v for k, v in values.items() if k not in fields}
+                   for provider, values in stored.items() if isinstance(values, dict)}
+        if cleaned != stored:
+            path.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"Стари стойности от екрана с настройки са махнати от {path}.")
 
 
 if __name__ == "__main__":

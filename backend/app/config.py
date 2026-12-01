@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     # Novita video model (MiniMax route); empty or retired ids fall back to MiniMax-H3.
     novita_video_model: str = ""
     primary_cloud_provider: str = "openrouter"
+    # Which video service a new clip uses: auto = Modal LTX when it is enabled, else Novita.
+    video_provider: Literal["auto", "novita", "modal"] = "auto"
+
+    # LTX video on a private Modal GPU. Cost is per second of finished video (GPU time estimate).
+    modal_video_enabled: bool = False
+    modal_video_base_url: str = ""
+    modal_video_api_key: str = ""
+    modal_video_cost_per_second_usd: float = 0.0
+    # A job still queued (no free GPU) after this long is given up instead of waiting forever.
+    modal_video_queue_timeout_seconds: int = 300
 
     # ACE-Step may run locally or behind a private endpoint managed by the user.
     ace_step_enabled: bool = False
@@ -75,7 +85,7 @@ def get_settings() -> Settings:
     try:
         from app.services.secret_store import read_secret
 
-        secret_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token", "ace_step": "ace_step_api_key", "custom": "custom_llm_api_key"}
+        secret_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token", "ace_step": "ace_step_api_key", "custom": "custom_llm_api_key", "modal_video": "modal_video_api_key"}
         for provider, field_name in secret_fields.items():
             secret = read_secret(provider)
             if secret:

@@ -58,6 +58,10 @@ def public_provider_status(settings: Settings) -> list[dict[str, Any]]:
             "video_cost_per_second_usd": settings.novita_video_cost_per_second_usd if key == "novita" else None,
             "video_model": _novita_video_model_id(settings) if key == "novita" else None,
             "kind": spec.kind,
+            # Can the router really send it a request? (cloud: key, model and a price; own endpoint: no price)
+            "ready": (bool(settings.local_llm_enabled and spec.model) if spec.kind == "local"
+                      else bool(spec.api_key and spec.model and spec.base_url) and (key == "custom" or spec.model.endswith(":free")
+                                                                                     or (spec.input_usd_per_1m > 0 and spec.output_usd_per_1m > 0))),
         }
         for key, spec in specs.items()
     ]
@@ -75,10 +79,17 @@ async def create_chat_completion(spec: ProviderSpec, messages: list[dict[str, st
     # Local models on a laptop CPU/GPU can need several minutes for a full song text.
     # A scale-to-zero GPU endpoint (Modal) needs ~4 minutes to wake up on the first request.
     read_timeout = 420.0 if spec.kind == "local" or spec.name == "custom" else 120.0
-    async with httpx.AsyncClient(timeout=httpx.Timeout(read_timeout, connect=15.0)) as client:
-        response = await client.post(f"{spec.base_url.rstrip('/')}/chat/completions", headers=headers, json=payload)
-        response.raise_for_status()
-        data = response.json()
+    from app import modal_budget
+
+    server = modal_budget.server_for(spec.base_url) if spec.name == "custom" else None
+    entry = modal_budget.start(server, 60, app="meloforge", ref="llm") if server else None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(read_timeout, connect=15.0)) as client:
+            response = await client.post(f"{spec.base_url.rstrip('/')}/chat/completions", headers=headers, json=payload)
+            response.raise_for_status()
+            data = response.json()
+    finally:
+        modal_budget.finish(entry)
     choices = data.get("choices") or []
     if not choices:
         raise ValueError("Provider returned no choices")
