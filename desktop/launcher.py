@@ -98,6 +98,19 @@ except BaseException:
     raise
 
 
+def _start_atelier() -> None:
+    """Bring up the local Atelier with the studio, so the full music video works without a second launch."""
+    try:
+        from app.config import get_settings
+        from app.services.atelier import start_local
+
+        settings = get_settings()
+        result = start_local(settings.atelier_base_url, settings.atelier_home)
+        logging.getLogger("meloforge.launcher").info("Atelier: %s", result)
+    except Exception:  # noqa: BLE001 - Atelier is optional; the studio must still start
+        logging.getLogger("meloforge.launcher").exception("Atelier could not be started")
+
+
 def open_studio() -> None:
     webbrowser.open_new("http://127.0.0.1:8000")
 
@@ -107,6 +120,8 @@ if __name__ == "__main__":
         _first_run_setup()
     except Exception:  # noqa: BLE001 - setup is optional; the studio must still start
         logging.getLogger("meloforge.launcher").exception("First-run setup could not start")
+    if not os.environ.get("MELOFORGE_NO_ATELIER"):
+        threading.Thread(target=_start_atelier, daemon=True).start()
     logging.getLogger("meloforge.launcher").info("Starting local API on 127.0.0.1:8000")
     threading.Timer(1.2, open_studio).start()
     try:

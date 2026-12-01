@@ -21,6 +21,7 @@ export function AtelierClip({ song, embedded = false }: { song: SongLike; embedd
   const [videoHost, setVideoHost] = useState("novita");
   const [project, setProject] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const storageKey = `meloforge.atelierProject.${song.id}`;
 
@@ -51,6 +52,24 @@ export function AtelierClip({ song, embedded = false }: { song: SongLike; embedd
     finally { setBusy(false); }
   }
 
+  // Atelier starts hidden in the background; poll until it answers (its first start loads models for a while).
+  async function startAtelier() {
+    setStarting(true); setError("");
+    try {
+      const response = await fetch("/api/v1/atelier/start", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Atelier не стартира.");
+      if (data.reason) throw new Error(data.reason);
+      for (let attempt = 0; attempt < 45; attempt += 1) {
+        const status = await fetch("/api/v1/atelier/status").then((reply) => reply.json()).catch(() => ({}));
+        if (status.online) { setOnline(true); return; }
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      }
+      throw new Error("Atelier още не отговаря. Виж data\\atelier-server.err.log в папката на Atelier.");
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Atelier не стартира."); }
+    finally { setStarting(false); }
+  }
+
   async function confirm() {
     if (!project) return;
     setBusy(true); setError("");
@@ -71,7 +90,8 @@ export function AtelierClip({ song, embedded = false }: { song: SongLike; embedd
   const intro = <p>Atelier прави сценарий по куплетите и припевите, кадри с постоянни герои, монтаж в ритъма на песента и текст на екрана — за цялата дължина на песента. Ако бюджетът не стига за AI видео, част от кадрите стават картинки с движение, вместо задачата да спре. Нищо платено не започва преди да потвърдиш цената.</p>;
   const body = <>
     {intro}
-    {online === false && <p className="inline-notice error-text">Atelier не отговаря на {baseUrl || "http://127.0.0.1:8765"}. Стартирай Atelier и опитай пак.</p>}
+    {online === false && <><p className="inline-notice warn-text">Atelier не работи ({baseUrl || "http://127.0.0.1:8765"}).</p>
+      <div className="assembly-links"><button className="secondary-button" disabled={starting} onClick={() => void startAtelier()}>{starting ? "Стартирам Atelier…" : "Стартирай Atelier"}</button></div></>}
     <div className="form-grid"><label>Режим<select value={mode} onChange={(event) => setMode(event.target.value)}><option value="stills">Кадри с движение (най-евтино)</option><option value="mixed">Смесен: кадри + AI видео в припевите</option><option value="video">Само AI видео (най-скъпо)</option></select></label>
       <label>Формат<select value={aspect} onChange={(event) => setAspect(event.target.value)}><option value="16x9">16:9 · YouTube</option><option value="9x16">9:16 · Shorts/TikTok/Reels</option></select></label></div>
     {!localOnly && mode !== "stills" && <label>AI видео от <span>другият е резерва, ако първият откаже</span><select value={videoHost} onChange={(event) => setVideoHost(event.target.value)}><option value="novita">Novita · MiniMax H3 Max</option><option value="fal">fal.ai · MiniMax H3 Max Turbo</option></select></label>}

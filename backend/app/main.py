@@ -1045,6 +1045,15 @@ async def atelier_status():
         return {"base_url": settings.atelier_base_url, "online": False, "error": str(exc)}
 
 
+@app.post("/api/v1/atelier/start")
+async def atelier_start():
+    """Start the local Atelier (hidden) when it is not running; the UI then polls /atelier/status."""
+    try:
+        return await asyncio.to_thread(atelier.start_local, settings.atelier_base_url, settings.atelier_home)
+    except (atelier.AtelierError, OSError) as exc:
+        raise HTTPException(500, f"Atelier не стартира: {exc}") from exc
+
+
 @app.post("/api/v1/atelier/musicvideo")
 async def atelier_music_video(request: AtelierVideoRequest):
     """Package the song, hand it to Atelier and return its estimate (nothing paid starts here)."""
