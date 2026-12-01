@@ -85,6 +85,13 @@ def choose_provider(request: ChatRequest, settings: Settings) -> tuple[ProviderS
             else:
                 selected = min(priced, key=lambda s: estimate_cost(s, input_tokens, request.max_output_tokens) or 0)
 
+    if selected.name == "custom":
+        from app import modal_budget
+
+        server = modal_budget.server_for(selected.base_url)
+        if server and modal_budget.status()["remaining_usd"] < modal_budget.job_cost(server, 60):
+            raise RoutingError("modal_budget", "Месечният лимит за Modal е изчерпан; собственият модел не се вика.", 402)
+
     if request.model and request.model != selected.model:
         raise RoutingError("model_pricing_mismatch", "Защитата на бюджета не позволява модел ID, различен от конфигурирания и тарифиран модел.", 409)
 

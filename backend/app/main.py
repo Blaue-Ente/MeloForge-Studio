@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import modal_budget
 from app.config import get_settings
 from app.schemas import (
     AceStepConfigUpdate,
@@ -169,8 +170,12 @@ async def openrouter_check():
 
 @app.post("/api/v1/providers/configure")
 async def configure_provider(payload: ProviderConfigUpdate):
-    key_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token"}
-    model_fields = {"openrouter": "openrouter_model", "novita": "novita_model", "nvidia": "nvidia_model", "huggingface": "hf_model"}
+    key_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token",
+                  "custom": "custom_llm_api_key"}
+    model_fields = {"openrouter": "openrouter_model", "novita": "novita_model", "nvidia": "nvidia_model", "huggingface": "hf_model",
+                    "custom": "custom_llm_model"}
+    if payload.provider == "custom" and not (payload.base_url or settings.custom_llm_base_url):
+        raise HTTPException(400, "Въведи адреса на собствения сървър (OpenAI-съвместим, завършва на /v1).")
     new_key = (payload.api_key or "").strip()
     if new_key and len(new_key) < 8:
         raise HTTPException(400, "Ключът е твърде кратък. Копирай целия ключ.")
@@ -206,6 +211,11 @@ async def configure_provider(payload: ProviderConfigUpdate):
             raise HTTPException(503, "Ключът не беше шифрован и записан локално.")
         setattr(settings, key_fields[payload.provider], new_key)
     safe_values = {model_fields[payload.provider]: payload.model.strip()}
+    if payload.provider == "custom":
+        # Billed per GPU time (Modal), not per token: no prices; the monthly Modal limit applies.
+        if payload.base_url:
+            safe_values["custom_llm_base_url"] = str(payload.base_url).rstrip("/")
+        payload.input_usd_per_1m = payload.output_usd_per_1m = None
     prefix = "hf" if payload.provider == "huggingface" else payload.provider
     if payload.input_usd_per_1m is not None:
         safe_values[f"{prefix}_input_usd_per_1m"] = payload.input_usd_per_1m
@@ -345,6 +355,18 @@ async def music_wake():
     return {"awake": True, "models": names, "started_at": started}
 
 
+@app.get("/api/v1/modal/budget")
+async def modal_budget_status():
+    """This month's Modal GPU spending (both apps on this computer) against the monthly limit."""
+    return await asyncio.to_thread(modal_budget.status)
+
+
+@app.post("/api/v1/modal/budget/outside")
+async def modal_budget_outside(usd: float = Query(ge=0, le=10000)):
+    """Spending this computer did not see (another computer, manual tests), from the Modal dashboard."""
+    return await asyncio.to_thread(modal_budget.set_outside_spend, usd)
+
+
 @app.post("/api/v1/studio/plan")
 async def studio_plan(request: StudioDraftRequest):
     """Route a music/video brief without contacting a provider or spending money."""
@@ -394,17 +416,44 @@ async def _create_modal_video_quote(request: VideoRequest) -> dict:
     if settings.modal_video_cost_per_second_usd <= 0:
         raise HTTPException(409, "Задай MODAL_VIDEO_COST_PER_SECOND_USD, за да има оценка преди GPU времето.")
     estimate = round(request.duration * settings.modal_video_cost_per_second_usd * 1.25, 4)
+    server = modal_budget.server_for(settings.modal_video_base_url)
+    if server:
+        estimate = max(estimate, modal_budget.job_cost(server, _video_gpu_seconds(request.duration)))
     budget = request.max_cost_usd if request.max_cost_usd is not None else settings.max_task_budget_usd
     if estimate > budget:
         raise HTTPException(402, f"Оценката ${estimate:.4f} надхвърля лимита ${budget:.2f}.")
     job = jobs.create("video", {**request.model_dump(exclude={"max_cost_usd"}), "_video_provider": "modal"}, estimate)
-    note = "LTX-2.5 на Modal (L40S): оценка по GPU време плюс 25% резерв. Студен старт: 1–5 мин."
+    note = f"LTX-2.5 на Modal: GPU време с зареждане и празен ход до изключване. Студен старт: 1–5 мин. {_month_note()}"
     return {**job.__dict__, "max_cost_usd": budget, "estimate_note": note}
+
+
+def _video_gpu_seconds(duration: int) -> float:
+    return 90 + 25 * duration  # model load plus about 20-25 s of GPU per second of video
+
+
+def _song_gpu_seconds(duration: int) -> float:
+    return 90 + 1.5 * duration
+
+
+def _month_note() -> str:
+    status = modal_budget.status()
+    return f"Modal този месец: ~${status['spent_usd']:.2f} от ${status['limit_usd']:.2f}."
+
+
+def _budget_finish(job) -> None:
+    """The job stopped using the Modal GPU: close its ledger entry."""
+    entry = (job.payload or {}).get("_budget_entry")
+    if entry:
+        try:
+            modal_budget.finish(entry)
+        except (OSError, TimeoutError):
+            logger.warning("Modal budget ledger could not be updated for %s", job.id)
 
 
 @app.post("/api/v1/jobs/video/quote")
 async def create_video_quote(request: VideoRequest):
-    if settings.modal_video_enabled:
+    choice = settings.video_provider
+    if choice == "modal" or (choice == "auto" and settings.modal_video_enabled):
         return await _create_modal_video_quote(request)
     if not settings.novita_api_key:
         raise HTTPException(409, "Novita не е конфигуриран. Добави нов ключ в локалния .env файл.")
@@ -445,6 +494,9 @@ async def create_song_quote(request: SongRequest):
     if not local_endpoint and settings.ace_step_cost_per_second_usd <= 0:
         raise HTTPException(409, "За отдалечен ACE-Step endpoint задай актуална ACE_STEP_COST_PER_SECOND_USD.")
     estimate = 0.0 if local_endpoint else round(request.duration_seconds * settings.ace_step_cost_per_second_usd * 1.25, 4)
+    ace_server = modal_budget.server_for(settings.ace_step_base_url)
+    if ace_server:
+        estimate = max(estimate, modal_budget.job_cost(ace_server, _song_gpu_seconds(request.duration_seconds)))
     budget = request.max_cost_usd if request.max_cost_usd is not None else settings.max_task_budget_usd
     if estimate > budget:
         raise HTTPException(402, f"Оценката ${estimate:.4f} надхвърля лимита ${budget:.2f}.")
@@ -462,7 +514,9 @@ async def create_song_quote(request: SongRequest):
         raise HTTPException(409, "ACE-Step работи без езиковия си модел (5Hz LM) и не може сам да напише текст. Въведи текст, използвай „Напиши текст с AI“ или избери инструментал.")
     payload["_ace_step_model"] = model
     job = jobs.create("song", payload, estimate)
-    note = "Локален ACE-Step; не се таксува API." if local_endpoint else "Отдалечена ACE-Step тарифа от .env плюс 25% резерв."
+    note = ("Локален ACE-Step; не се таксува API." if local_endpoint
+            else f"ACE-Step на Modal: GPU време с празен ход до изключване. {_month_note()}" if ace_server
+            else "Отдалечена ACE-Step тарифа от .env плюс 25% резерв.")
     return {**job.__dict__, "max_cost_usd": budget, "warnings": warnings, "estimate_note": f"{note} Потвърди преди изпращане."}
 
 
@@ -732,6 +786,9 @@ async def get_job(job_id: str):
         _start_finalize(job.id)
     if job.kind == "video" and job.status == "running" and job.provider_task_id and job.payload.get("_video_provider") == "modal":
         job = await _poll_modal_video(job)
+    if job.status in {"mastering", "completed", "failed"} and job.payload.get("_budget_entry") and not job.payload.get("_budget_closed"):
+        _budget_finish(job)
+        job = jobs.update(job.id, payload={**job.payload, "_budget_closed": True}) or job
     elif job.kind == "video" and job.status == "running" and job.provider_task_id:
         try:
             provider_result = await novita_video_status(settings, job.provider_task_id)
@@ -825,6 +882,16 @@ async def confirm_job(job_id: str):
             if busy:
                 jobs.update(job.id, status="awaiting_confirmation")
                 raise HTTPException(409, f"Modal видеокартата е заета ({busy}). Изчакай да завърши и потвърди отново.")
+            server = modal_budget.server_for(settings.ace_step_base_url if job.kind == "song" else settings.modal_video_base_url)
+            if server:
+                seconds = (_song_gpu_seconds(int(job.payload.get("duration_seconds") or 45)) if job.kind == "song"
+                           else _video_gpu_seconds(int(job.payload.get("duration") or 5)))
+                try:
+                    entry = modal_budget.start(server, seconds, app="meloforge", ref=job.id)
+                except modal_budget.BudgetExceeded as exc:
+                    jobs.update(job.id, status="awaiting_confirmation")
+                    raise HTTPException(402, str(exc)) from exc
+                job = jobs.update(job.id, payload={**job.payload, "_budget_entry": entry}) or job
             job = jobs.update(job.id, payload={**job.payload, "_modal_gpu": True}) or job
         if job.kind == "song":
             request_data = job.payload.copy()
@@ -855,7 +922,8 @@ async def confirm_job(job_id: str):
         message = ("ACE-Step заявката не бе успешна. Провери конфигурацията и услугата." if job.kind == "song"
                    else "Modal видео заявката не бе успешна. Провери адреса и ключа." if job.payload.get("_video_provider") == "modal"
                    else "Novita заявката не бе успешна. Провери ключа и баланса.")
-        jobs.update(job.id, status="failed", error=message)
+        failed = jobs.update(job.id, status="failed", error=message)
+        _budget_finish(failed or job)
         raise HTTPException(502, message)
 
 

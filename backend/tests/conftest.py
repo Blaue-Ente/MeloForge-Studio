@@ -36,6 +36,13 @@ def _no_real_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_modal_budget(monkeypatch, tmp_path):
+    """The shared Modal spending ledger of both apps is real data: tests use their own."""
+    monkeypatch.setenv("MODAL_BUDGET_LEDGER", str(tmp_path / "modal-ledger.json"))
+    monkeypatch.delenv("MODAL_MONTHLY_BUDGET_USD", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_library(monkeypatch, tmp_path):
     """Never let tests write into the user's real Music folder."""
     monkeypatch.setenv("MELOFORGE_LIBRARY_DIR", str(tmp_path / "library"))

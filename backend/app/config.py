@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     # Empty = the built-in Wan 2.2 T2V endpoint; otherwise a model of Novita's unified video API.
     novita_video_model: str = ""
     primary_cloud_provider: str = "openrouter"
+    # Which video service a new clip uses: auto = Modal LTX when it is enabled, else Novita.
+    video_provider: Literal["auto", "novita", "modal"] = "auto"
 
     # LTX video on a private Modal GPU. Cost is per second of finished video (GPU time estimate).
     modal_video_enabled: bool = False

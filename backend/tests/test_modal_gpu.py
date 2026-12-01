@@ -1,7 +1,10 @@
 """Modal GPU endpoints (ACE-Step music, LTX video) against fake servers: no real GPU is woken."""
 
 import asyncio
+import json
+import os
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -125,7 +128,8 @@ def test_modal_video_quote_confirm_poll_and_download(monkeypatch, tmp_path):
     monkeypatch.setattr(modal_video, "status", status)
     monkeypatch.setattr(modal_video, "download", download)
     quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
-    assert quote["quote_usd"] == 0.125 and sent == []
+    # GPU time, not per-second tariff: 90 s load + 125 s generation + 180 s idle at $1.95/h
+    assert quote["quote_usd"] == 0.214 and sent == []
     job = asyncio.run(main.confirm_job(quote["id"]))
     assert job.status == "running" and job.provider_task_id == "job-1" and len(sent) == 1
     done = asyncio.run(main.get_job(quote["id"]))
@@ -282,6 +286,44 @@ def test_wake_reports_a_rejected_key(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.music_wake())
     assert "401" in error.value.detail
+
+
+def test_the_monthly_modal_limit_stops_a_confirm_before_any_paid_call(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    monkeypatch.setenv("MODAL_MONTHLY_BUDGET_USD", "30")
+    from app import modal_budget
+
+    modal_budget.set_outside_spend(29.9)  # the Modal dashboard says the credit is nearly used
+    sent = []
+
+    async def submit(_config, payload):
+        sent.append(payload)
+        return "job-x"
+
+    monkeypatch.setattr(modal_video, "submit", submit)
+    quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
+    assert _confirm_blocked(quote["id"]) == 402
+    assert sent == [] and jobs.get(quote["id"]).status == "awaiting_confirmation"
+
+
+def test_a_finished_modal_job_closes_its_ledger_entry(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    from app import modal_budget
+
+    async def submit(_config, _payload):
+        return "job-1"
+
+    async def status(_config, _job_id):
+        return {"status": "failed", "error": "boom"}
+
+    monkeypatch.setattr(modal_video, "submit", submit)
+    monkeypatch.setattr(modal_video, "status", status)
+    quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
+    asyncio.run(main.confirm_job(quote["id"]))
+    asyncio.run(main.get_job(quote["id"]))
+    entries = json.loads(Path(os.environ["MODAL_BUDGET_LEDGER"]).read_text(encoding="utf-8"))
+    assert [e["end"] is not None for e in entries if e.get("kind") == "job"] == [True]
+    assert modal_budget.status()["spent_usd"] > 0
 
 
 def test_deleting_a_modal_video_removes_its_file(monkeypatch, tmp_path):

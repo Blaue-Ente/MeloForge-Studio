@@ -79,3 +79,12 @@ def test_env_check_reads_env_file_and_secret_skips_without_terminal(tmp_path, mo
 def test_cloud_llm_is_offered_on_any_machine(tmp_path):
     plan = plan_for(tmp_path, vram=0, ram=8, vendor="none")
     assert picked(plan, "cloud_llm") == ["bggpt-27b-modal"]
+
+
+def test_setup_values_beat_older_settings_screen_values(tmp_path):
+    saved = tmp_path / "provider-settings.json"
+    saved.write_text(json.dumps({"ace_step": {"ace_step_base_url": "http://127.0.0.1:8001", "ace_step_model": "acestep-v15-turbo"},
+                                 "ollama": {"local_llm_model": "qwen3:4b"}}), encoding="utf-8")
+    ob.drop_saved_overrides({"ACE_STEP_BASE_URL": "https://x.modal.run", "ACE_STEP_ENABLED": "true"}, [tmp_path])
+    left = json.loads(saved.read_text(encoding="utf-8"))
+    assert left == {"ace_step": {"ace_step_model": "acestep-v15-turbo"}, "ollama": {"local_llm_model": "qwen3:4b"}}
