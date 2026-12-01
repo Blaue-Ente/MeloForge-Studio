@@ -1,5 +1,6 @@
 """Local FFmpeg assembly of completed ACE-Step songs and Novita video clips."""
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -69,8 +70,11 @@ def compose_song_video(
     ace_step_base_url: str,
     ace_step_api_key: str,
     local_audio: Path | None = None,
+    local_video: Path | None = None,
 ) -> dict:
-    video_url = _safe_asset_url(video_url, "https://api.novita.ai", cloud_media=True)
+    if local_video is None or not local_video.is_file():
+        local_video = None
+        video_url = _safe_asset_url(video_url, "https://api.novita.ai", cloud_media=True)
     destination = jobs.ROOT / "media" / job_id
     destination.mkdir(parents=True, exist_ok=True)
 
@@ -85,7 +89,10 @@ def compose_song_video(
             audio_file = temp / "track.mp3"
             audio_needs_key = urlparse(audio_url).hostname == urlparse(ace_step_base_url).hostname
             _download(audio_url, audio_file, api_key=ace_step_api_key if audio_needs_key else "")
-        _download(video_url, video_file)
+        if local_video is not None:
+            shutil.copyfile(local_video, video_file)  # already downloaded with the Modal key
+        else:
+            _download(video_url, video_file)
         try:
             # ACE-Step's output length can differ slightly from the requested duration.
             duration_seconds = max(1, round(probe_duration(audio_file), 2))  # type: ignore[assignment]
