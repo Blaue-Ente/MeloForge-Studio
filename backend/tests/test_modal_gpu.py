@@ -167,16 +167,129 @@ def test_modal_video_gives_up_when_no_gpu_is_free(monkeypatch, tmp_path):
     job = jobs.create("video", {"prompt": "x", "_video_provider": "modal", "_submitted_ts": time.time() - 400}, 0.1)
     jobs.update(job.id, status="running", provider_task_id="job-2")
     result = asyncio.run(main.get_job(job.id))
-    assert result["status"] == "failed" and "L40S" in result["error"]
+    assert result["status"] == "failed" and "видеокарта" in result["error"]
 
 
 def test_music_and_video_do_not_share_the_modal_gpu(monkeypatch, tmp_path):
     _modal_video(monkeypatch, tmp_path)
     monkeypatch.setattr(main.settings, "ace_step_base_url", MODAL_ACE)
-    song = jobs.create("song", {"prompt": "x"}, 0.1)
+    song = jobs.create("song", {"prompt": "x", "_modal_gpu": True}, 0.1)
     jobs.update(song.id, status="running", provider_task_id="ace-1")
     quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.confirm_job(quote["id"]))
     assert error.value.status_code == 409
     assert jobs.get(quote["id"]).status == "awaiting_confirmation"
+
+
+def _confirm_blocked(job_id):
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(main.confirm_job(job_id))
+    return error.value.status_code
+
+
+def test_a_song_still_waking_the_gpu_blocks_a_modal_video(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    song = jobs.create("song", {"prompt": "x", "_modal_gpu": True}, 0.1)
+    jobs.update(song.id, status="queued")  # confirmed, ACE-Step still waking up
+    quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
+    assert _confirm_blocked(quote["id"]) == 409
+
+
+def test_a_song_started_on_modal_still_counts_after_switching_ace_to_local(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    monkeypatch.setattr(main.settings, "ace_step_base_url", "http://127.0.0.1:8001")
+    song = jobs.create("song", {"prompt": "x", "_modal_gpu": True}, 0.1)
+    jobs.update(song.id, status="running", provider_task_id="ace-1")
+    quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
+    assert _confirm_blocked(quote["id"]) == 409
+
+
+def test_a_video_given_up_in_the_queue_keeps_the_gpu_marked_busy(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+
+    async def status(_config, _job_id):
+        return {"status": "queued"}
+
+    monkeypatch.setattr(modal_video, "status", status)
+    payload = {"prompt": "x", "_video_provider": "modal", "_modal_gpu": True, "_submitted_ts": time.time() - 400}
+    old = jobs.create("video", payload, 0.1)
+    jobs.update(old.id, status="running", provider_task_id="j-old")
+    assert asyncio.run(main.get_job(old.id))["status"] == "failed"
+    quote = asyncio.run(main.create_video_quote(VideoRequest(prompt="нощен град", duration=5)))
+    assert _confirm_blocked(quote["id"]) == 409
+
+
+def test_a_modal_video_running_for_too_long_is_stopped(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+
+    async def status(_config, _job_id):
+        return {"status": "running"}
+
+    monkeypatch.setattr(modal_video, "status", status)
+    job = jobs.create("video", {"prompt": "x", "_video_provider": "modal", "_submitted_ts": time.time() - 2000}, 0.1)
+    jobs.update(job.id, status="running", provider_task_id="j")
+    assert asyncio.run(main.get_job(job.id))["status"] == "failed"
+
+
+def test_a_song_unknown_to_ace_step_fails_instead_of_running_forever(monkeypatch, tmp_path):
+    _remote_ace(monkeypatch, tmp_path)
+
+    async def lost(_config, _task_id):
+        raise ValueError("ACE-Step task was not found")
+
+    monkeypatch.setattr(main, "ace_step_song_status", lost)
+    song = jobs.create("song", {"prompt": "x"}, 0.1)
+    jobs.update(song.id, status="running", provider_task_id="ace-gone")
+    assert asyncio.run(main.get_job(song.id))["status"] == "failed"
+
+
+def test_a_paid_song_submit_is_not_sent_twice_after_a_timeout(monkeypatch):
+    monkeypatch.setattr(ace_step, "RETRY_PAUSE", 0)
+    posts = []
+
+    def handler(request):
+        posts.append(1)
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    _fake_async_client(monkeypatch, ace_step, handler)
+    with pytest.raises(httpx.ReadTimeout):
+        asyncio.run(ace_step.submit_song(ace_step.AceStepConfig(MODAL_ACE, True, "k"), {"prompt": "x"}))
+    assert len(posts) == 1
+
+
+def test_a_paid_song_submit_is_retried_while_the_server_is_not_up(monkeypatch):
+    monkeypatch.setattr(ace_step, "RETRY_PAUSE", 0)
+    codes = iter([503, 503, 200])
+
+    def handler(_request):
+        code = next(codes)
+        return httpx.Response(code, json={"data": {"task_id": "t1"}} if code == 200 else {})
+
+    _fake_async_client(monkeypatch, ace_step, handler)
+    config = ace_step.AceStepConfig(MODAL_ACE, True, "k")
+    assert asyncio.run(ace_step.submit_song(config, {"prompt": "x"}))["task_id"] == "t1"
+
+
+def test_wake_reports_a_rejected_key(monkeypatch, tmp_path):
+    _remote_ace(monkeypatch, tmp_path)
+
+    async def rejected(_config):
+        request = httpx.Request("GET", MODAL_ACE)
+        raise httpx.HTTPStatusError("401", request=request, response=httpx.Response(401, request=request))
+
+    monkeypatch.setattr(main, "ace_step_models", rejected)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(main.music_wake())
+    assert "401" in error.value.detail
+
+
+def test_deleting_a_modal_video_removes_its_file(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    job = jobs.create("video", {"prompt": "x", "_video_provider": "modal"}, 0.1)
+    jobs.update(job.id, status="completed")
+    target = main.modal_video_file(job.id)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"mp4")
+    asyncio.run(main.delete_job(job.id))
+    assert not target.exists()

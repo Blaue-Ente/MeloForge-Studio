@@ -22,6 +22,8 @@ def _estimated_input_tokens(messages: list[dict[str, str]]) -> int:
 def estimate_cost(spec: ProviderSpec, input_tokens: int, output_tokens: int) -> float | None:
     if spec.kind == "local" or spec.name == "custom":
         return 0.0  # own endpoint: paid per GPU time, not per token
+    if spec.model.endswith(":free"):
+        return 0.0  # OpenRouter's free variants: a real price of zero, not a missing one
     if spec.input_usd_per_1m <= 0 or spec.output_usd_per_1m <= 0:
         return None
     raw = (input_tokens * spec.input_usd_per_1m + output_tokens * spec.output_usd_per_1m) / 1_000_000
@@ -30,6 +32,13 @@ def estimate_cost(spec: ProviderSpec, input_tokens: int, output_tokens: int) -> 
 
 def _available(spec: ProviderSpec) -> bool:
     return bool(spec.api_key and spec.model and spec.base_url)
+
+
+def usable_cloud(settings: Settings, input_tokens: int = 1, output_tokens: int = 1) -> list[ProviderSpec]:
+    """Cloud providers that can actually be sent a request: key, model and a known price."""
+    specs = provider_specs(settings)
+    return [specs[name] for name in ("openrouter", "novita", "nvidia", "huggingface", "custom")
+            if _available(specs[name]) and estimate_cost(specs[name], input_tokens, output_tokens) is not None]
 
 
 def choose_provider(request: ChatRequest, settings: Settings) -> tuple[ProviderSpec, dict[str, Any]]:
@@ -54,21 +63,27 @@ def choose_provider(request: ChatRequest, settings: Settings) -> tuple[ProviderS
         selected = local
     else:
         local_last_resort = settings.local_llm_enabled and bool(local.model)
-        if mode == "local_first" and not settings.allow_cloud_fallback and not local_last_resort:
+        # "Allow cloud fallback" guards every mode that prefers the local model, not only local_first.
+        no_fallback = mode in ("local_first", "hybrid") and not settings.allow_cloud_fallback
+        if no_fallback and not local_last_resort:
             raise RoutingError("local_unavailable", "Cloud fallback е изключен.", 409)
-        if (not cloud_specs or (mode == "local_first" and not settings.allow_cloud_fallback)) and local_last_resort:
+        if (not cloud_specs or no_fallback) and local_last_resort:
             # Last resort: the local model even when free RAM is under the comfort threshold
             # (slower, but a fresh install without cloud keys still works).
             selected = local
         elif not cloud_specs:
             raise RoutingError("no_provider_available", "Няма свързан AI модел за текст. Пусни Ollama или добави облачен ключ в Resource Manager.", 409)
-        elif mode == "cloud_quality":
-            selected = next((s for s in cloud_specs if s.name == settings.primary_cloud_provider), cloud_specs[0])
         else:
             priced = [s for s in cloud_specs if estimate_cost(s, input_tokens, request.max_output_tokens) is not None]
-            if not priced:
+            if not priced and local_last_resort:
+                selected = local  # cloud keys without prices must not block a working local model
+            elif not priced:
                 raise RoutingError("cloud_price_missing", "Няма облачен доставчик с въведени тарифи; заявката е блокирана.", 409)
-            selected = min(priced, key=lambda s: estimate_cost(s, input_tokens, request.max_output_tokens) or 0)
+            elif mode == "cloud_quality":
+                # The preferred provider when it can be used, otherwise the first one that has prices.
+                selected = next((s for s in priced if s.name == settings.primary_cloud_provider), priced[0])
+            else:
+                selected = min(priced, key=lambda s: estimate_cost(s, input_tokens, request.max_output_tokens) or 0)
 
     if request.model and request.model != selected.model:
         raise RoutingError("model_pricing_mismatch", "Защитата на бюджета не позволява модел ID, различен от конфигурирания и тарифиран модел.", 409)

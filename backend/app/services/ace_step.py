@@ -30,8 +30,11 @@ def is_local(base_url: str) -> bool:
 
 
 async def _send(config: AceStepConfig, method: str, path: str, *, json_body: dict | None = None,
-                local_timeout: float, remote: bool | None = None) -> httpx.Response:
-    """One request; a remote endpoint gets retries on wake-up errors until WAKE_SECONDS pass."""
+                local_timeout: float, remote: bool | None = None, idempotent: bool = True) -> httpx.Response:
+    """One request; a remote endpoint gets retries on wake-up errors until WAKE_SECONDS pass.
+
+    A non-idempotent request (a paid submit) is retried only when the server certainly did not
+    take it: a refused connection or 503 (not started). A timeout or 502/504 may mean it was taken."""
     remote = (not is_local(config.base_url)) if remote is None else remote
     url = f"{config.base_url.rstrip('/')}{path}"
     deadline = time.monotonic() + WAKE_SECONDS
@@ -42,11 +45,12 @@ async def _send(config: AceStepConfig, method: str, path: str, *, json_body: dic
             # where the client waits for the result: follow it (same origin, so the key stays).
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=remote, max_redirects=20) as client:
                 response = await client.request(method, url, headers=_headers(config), json=json_body)
-            if not (remote and response.status_code in _RETRY_STATUS and time.monotonic() < deadline):
+            retry_codes = _RETRY_STATUS if idempotent else {503}
+            if not (remote and response.status_code in retry_codes and time.monotonic() < deadline):
                 response.raise_for_status()
                 return response
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError):
-            if not remote or time.monotonic() >= deadline:
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            if not remote or time.monotonic() >= deadline or (not idempotent and not isinstance(exc, httpx.ConnectError)):
                 raise
         await asyncio.sleep(RETRY_PAUSE)
 
@@ -68,7 +72,7 @@ async def list_models(config: AceStepConfig) -> dict:
 async def submit_song(config: AceStepConfig, payload: dict) -> dict:
     if not config.enabled or not config.base_url:
         raise RuntimeError("ACE-Step is not configured")
-    response = await _send(config, "POST", "/release_task", json_body=payload, local_timeout=30.0)
+    response = await _send(config, "POST", "/release_task", json_body=payload, local_timeout=30.0, idempotent=False)
     body = response.json()
     data = body.get("data") or {}
     task_id = data.get("task_id") or body.get("task_id")

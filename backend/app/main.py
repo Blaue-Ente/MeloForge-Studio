@@ -65,7 +65,7 @@ from app.services.providers import (
     novita_video_status,
     public_provider_status,
 )
-from app.services.router import RoutingError, choose_provider
+from app.services.router import RoutingError, choose_provider, estimate_cost, usable_cloud
 from app.services.runtime_settings import (
     load_runtime_preferences,
     public_runtime_preferences,
@@ -333,6 +333,12 @@ async def music_wake():
     started = progress.now_iso()
     try:
         body = await ace_step_models(_ace_step_config())
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        message = {401: "ACE-Step отказа ключа (401). Провери API ключа.", 403: "ACE-Step отказа достъп (403). Провери API ключа.",
+                   404: "На този адрес няма ACE-Step (404). Провери ACE_STEP_BASE_URL."}.get(
+            code, f"ACE-Step върна грешка {code}. Опитай пак след малко.")
+        raise HTTPException(502, message)
     except Exception:
         raise HTTPException(504, "ACE-Step сървърът не се събуди за 5 минути. Опитай пак след малко.")
     names, _ = _ace_step_model_catalog(body)
@@ -359,16 +365,27 @@ def _uses_modal(base_url: str) -> bool:
     return host.endswith((".modal.run", ".modal.direct"))
 
 
+# After giving up on a queued Modal job it may still start there; keep the GPU marked busy this long.
+MODAL_HOLD_SECONDS = 900
+
+
 def _modal_gpu_busy(except_id: str = "") -> str | None:
-    """The Modal account runs one L40S at a time: music and video go one after another."""
-    for job in jobs.list_recent(limit=50):
-        if job.id == except_id or job.status != "running":
+    """The Modal account runs one L40S at a time: music and video go one after another.
+
+    A job counts from confirmation (it may still be waking the GPU) until it finishes, and a job
+    given up while queued at Modal keeps the GPU marked busy for MODAL_HOLD_SECONDS."""
+    for job in jobs.list_recent(limit=100000):
+        if job.id == except_id or not job.payload.get("_modal_gpu"):
             continue
-        if job.kind == "song" and job.provider_task_id and _uses_modal(settings.ace_step_base_url):
-            return "песен"
-        if job.kind == "video" and job.payload.get("_video_provider") == "modal":
-            return "видео"
+        active = job.status in {"queued", "running"}
+        held = float(job.payload.get("_gpu_hold_until") or 0) > time.time()
+        if active or held:
+            return "песен" if job.kind == "song" else "видео"
     return None
+
+
+def _job_uses_modal(job) -> bool:
+    return (job.kind == "song" and _uses_modal(settings.ace_step_base_url)) or job.payload.get("_video_provider") == "modal"
 
 
 async def _create_modal_video_quote(request: VideoRequest) -> dict:
@@ -462,7 +479,10 @@ async def draft_lyrics(request: LyricsDraftRequest):
     messages = lyrics_writer_messages(prompt=request.prompt, genre=request.genre, mood=request.mood, language=request.language, duration_seconds=request.duration_seconds, title=request.title, themes=request.themes, structure=request.structure, lyric_style=request.lyric_style, story=request.story)
     # Song text quality matters and a cloud draft costs about a tenth of a cent: when a cloud model
     # is connected, lyrics use it even in local-first mode (unless a provider is picked explicitly).
-    lyrics_mode = "cloud_quality" if not request.provider and local_llm.cloud_configured(settings) else None
+    # Only a cloud model that can really be used (key, model, price) takes over; otherwise the
+    # chosen mode decides. A user who switched cloud fallback off keeps their local model.
+    usable = usable_cloud(settings)
+    lyrics_mode = "cloud_quality" if not request.provider and usable and (settings.allow_cloud_fallback or settings.default_mode == "cloud_quality") else None
     chat_request = ChatRequest(messages=messages, provider=request.provider, mode=lyrics_mode, max_output_tokens=min(4096, 2500 + request.duration_seconds * 8), max_cost_usd=request.max_cost_usd)
     try:
         selected, decision = choose_provider(chat_request, settings)
@@ -471,14 +491,19 @@ async def draft_lyrics(request: LyricsDraftRequest):
             models = await asyncio.to_thread(local_llm.list_models, settings.local_llm_base_url)
             if models is None:
                 raise RoutingError("local_unavailable", "Ollama не работи. Стартирай Ollama или добави облачен ключ в Resource Manager.", 503)
-            fitting = local_llm.pick_model(models, local_llm.free_ram_gb())
+            fitting = local_llm.pick_model(models, local_llm.free_ram_gb(), preferred=selected.model)
             if fitting and fitting != selected.model:
                 selected = dataclasses.replace(selected, model=fitting)
         result = await create_chat_completion(selected, messages, chat_request.max_output_tokens)
         if not (result.get("content") or "").strip() and selected.kind == "cloud":
             # Reasoning ran out of tokens: one retry with a larger budget.
+            retry_tokens = min(12000, chat_request.max_output_tokens * 2)
+            retry_cost = estimate_cost(selected, 0, retry_tokens) or 0.0
+            budget = chat_request.max_cost_usd if chat_request.max_cost_usd is not None else settings.max_task_budget_usd
+            if (decision.get("estimated_cost_usd") or 0.0) + retry_cost > budget:
+                raise RoutingError("budget_exceeded", "Моделът върна празен текст, а повторен опит би надхвърлил лимита за задачата.", 402)
             logger.warning("Empty lyrics from %s (%s); retrying once", selected.model, result.get("finish_reason"))
-            result = await create_chat_completion(selected, messages, min(12000, chat_request.max_output_tokens * 2))
+            result = await create_chat_completion(selected, messages, retry_tokens)
     except RoutingError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
     except httpx.HTTPStatusError as exc:
@@ -621,7 +646,7 @@ async def delete_job(job_id: str, library_copy: bool = Query(default=False)):
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(404, "Задачата не е намерена.")
-    if job.status in {"queued", "running", "mastering"}:
+    if job.status in {"queued", "running", "mastering"} and not _older_than(job.created_at, 2 * 3600):
         raise HTTPException(409, "Задачата още работи. Изчакай да свърши и тогава я изтрий.")
     removed = await asyncio.to_thread(_delete_job_files, job, library_copy)
     return {"deleted": job.id, "removed": removed}
@@ -643,6 +668,8 @@ def _delete_job_files(job, library_copy: bool) -> list[str]:
             library.forget(job.id)
     elif job.kind == "composition":
         folders.append(output_path(job.id, "16x9").parent)
+    elif job.kind == "video":
+        folders.append(modal_video_file(job.id).parent)
     for folder in folders:
         if folder.is_dir():
             _shutil.rmtree(folder, ignore_errors=True)
@@ -689,9 +716,14 @@ async def get_job(job_id: str):
             else:
                 progress.record(job.id, progress.ace_step_fraction(provider_result.get("progress", 0.0)), provider_result.get("stage") or "")
                 job = jobs.get(job.id) or job
+        except ValueError as exc:
+            if "not found" in str(exc):
+                job = jobs.update(job.id, status="failed", error="ACE-Step вече не познава тази задача (сървърът е рестартиран). Пусни песента отново.") or job
         except Exception:
-            # Provider polling is read-only; transient failures leave the job recoverable.
-            pass
+            # Provider polling is read-only; transient failures leave the job recoverable,
+            # unless the job has been waiting far too long.
+            if _older_than(job.payload.get("started_at"), SONG_MAX_SECONDS):
+                job = jobs.update(job.id, status="failed", error="ACE-Step не отговаря повече от час; задачата е спряна. Пусни песента отново.") or job
     elif job.kind == "song" and job.status == "running" and job.payload.get("mode") == "voice_swap" and job.id not in _voice_running:
         # The worker thread died with the previous app process.
         job = jobs.update(job.id, status="failed", error="Обработката беше прекъсната (приложението се рестартира). Пусни я отново.") or job
@@ -744,10 +776,17 @@ async def _poll_modal_video(job):
         return jobs.update(job.id, status="failed", error=f"Modal видео: {state.get('error') or 'генерацията не успя'}.") or job
     waited = time.time() - float(job.payload.get("_submitted_ts") or time.time())
     if raw == "queued" and waited > settings.modal_video_queue_timeout_seconds:
-        return jobs.update(job.id, status="failed", error=(
-            f"Modal не даде свободна L40S видеокарта за {round(waited / 60)} мин. Задачата може още да чака там: "
+        return jobs.update(job.id, status="failed", payload={**job.payload, "_gpu_hold_until": time.time() + MODAL_HOLD_SECONDS}, error=(
+            f"Modal не даде свободна видеокарта за {round(waited / 60)} мин. Задачата може още да чака там: "
             "спри я от таблото на ltx-video, ако не я искаш, и опитай по-късно.")) or job
+    if raw == "running" and waited > MODAL_VIDEO_MAX_SECONDS:
+        return jobs.update(job.id, status="failed", payload={**job.payload, "_gpu_hold_until": time.time() + MODAL_HOLD_SECONDS},
+                           error="Modal видеото работи над 30 минути без резултат; спряно е да се чака. Провери таблото на ltx-video.") or job
     return job
+
+
+# A 10 s clip takes a few minutes; a job "running" far longer is stuck on the server.
+MODAL_VIDEO_MAX_SECONDS = 1800
 
 
 @app.get("/api/v1/jobs/{job_id}/video")
@@ -758,16 +797,35 @@ async def job_video(job_id: str):
     return FileResponse(path, media_type="video/mp4", filename=f"{job_id}.mp4")
 
 
+SONG_MAX_SECONDS = 3600
+
+
+def _older_than(stamp: str | None, seconds: float) -> bool:
+    from datetime import UTC, datetime
+
+    if not stamp:
+        return False
+    try:
+        started = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - started).total_seconds() > seconds
+
+
 @app.post("/api/v1/jobs/{job_id}/confirm")
 async def confirm_job(job_id: str):
     job = jobs.confirm(job_id)
     if not job:
         raise HTTPException(409, "Задачата не чака потвърждение.")
     try:
-        busy = _modal_gpu_busy(job.id)
-        if busy and ((job.kind == "song" and _uses_modal(settings.ace_step_base_url)) or job.payload.get("_video_provider") == "modal"):
-            jobs.update(job.id, status="awaiting_confirmation")
-            raise HTTPException(409, f"Modal видеокартата е заета ({busy}). Изчакай да завърши и потвърди отново.")
+        if _job_uses_modal(job):
+            busy = _modal_gpu_busy(job.id)
+            if busy:
+                jobs.update(job.id, status="awaiting_confirmation")
+                raise HTTPException(409, f"Modal видеокартата е заета ({busy}). Изчакай да завърши и потвърди отново.")
+            job = jobs.update(job.id, payload={**job.payload, "_modal_gpu": True}) or job
         if job.kind == "song":
             request_data = job.payload.copy()
             model = request_data.pop("_ace_step_model", settings.ace_step_model)
