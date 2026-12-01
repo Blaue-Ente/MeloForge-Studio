@@ -22,6 +22,7 @@ from app.schemas import (
     ComposeRequest,
     ElevenLabsImport,
     ElevenLabsKey,
+    EngineChoice,
     LyricsDraftRequest,
     LyricsEdit,
     ProviderConfigUpdate,
@@ -341,6 +342,24 @@ async def music_wake():
     return {"awake": True, "models": names, "started_at": started}
 
 
+@app.get("/api/v1/engines")
+async def engines_status():
+    """The models usable now for each task (song text, music, video), as one catalog. Never wakes a GPU."""
+    from app.services import engines
+
+    return await asyncio.to_thread(engines.status, settings)
+
+
+@app.post("/api/v1/engines")
+async def engines_choose(payload: EngineChoice):
+    from app.services import engines
+
+    try:
+        return await asyncio.to_thread(engines.choose, settings, payload.task, payload.choice)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/v1/modal/budget")
 async def modal_budget_status():
     """This month's Modal GPU spending (both apps on this computer) against the monthly limit."""
@@ -534,6 +553,8 @@ async def draft_lyrics(request: LyricsDraftRequest):
     # is connected, lyrics use it even in local-first mode (unless a provider is picked explicitly).
     # Only a cloud model that can really be used (key, model, price) takes over; otherwise the
     # chosen mode decides. A user who switched cloud fallback off keeps their local model.
+    if not request.provider and settings.lyrics_provider != "auto":
+        request = request.model_copy(update={"provider": settings.lyrics_provider})
     usable = usable_cloud(settings)
     lyrics_mode = "cloud_quality" if not request.provider and usable and (settings.allow_cloud_fallback or settings.default_mode == "cloud_quality") else None
     chat_request = ChatRequest(messages=messages, provider=request.provider, mode=lyrics_mode, max_output_tokens=min(4096, 2500 + request.duration_seconds * 8), max_cost_usd=request.max_cost_usd)
