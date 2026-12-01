@@ -22,7 +22,7 @@ npm run build
 if ($LASTEXITCODE -ne 0) { throw 'Frontend production build failed.' }
 Pop-Location
 
-& backend\.venv\Scripts\pyinstaller.exe --noconfirm --clean --onedir --noconsole --name 'MeloForge Studio' --paths backend --add-data 'frontend\dist;frontend\dist' --add-data '.env.example;.' desktop\launcher.py
+& backend\.venv\Scripts\pyinstaller.exe --noconfirm --clean --onedir --noconsole --name 'MeloForge Studio' --paths backend --add-data 'frontend\dist;frontend\dist' --add-data '.env.example;.' --add-data 'backend\app\local-tools.json;app' desktop\launcher.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller bundle failed.' }
 
 if ($SkipInstaller) {
