@@ -63,7 +63,8 @@ def free_ram_gb() -> float:
 def cloud_configured(settings: Settings) -> bool:
     return any(key and model for key, model in (
         (settings.openrouter_api_key, settings.openrouter_model), (settings.novita_api_key, settings.novita_model),
-        (settings.nvidia_api_key, settings.nvidia_model), (settings.hf_token, settings.hf_model)))
+        (settings.nvidia_api_key, settings.nvidia_model), (settings.hf_token, settings.hf_model),
+        (settings.custom_llm_base_url and settings.custom_llm_api_key, settings.custom_llm_model)))
 
 
 def auto_enable(settings: Settings) -> str | None:

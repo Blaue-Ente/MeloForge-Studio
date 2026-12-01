@@ -20,8 +20,8 @@ def _estimated_input_tokens(messages: list[dict[str, str]]) -> int:
 
 
 def estimate_cost(spec: ProviderSpec, input_tokens: int, output_tokens: int) -> float | None:
-    if spec.kind == "local":
-        return 0.0
+    if spec.kind == "local" or spec.name == "custom":
+        return 0.0  # own endpoint: paid per GPU time, not per token
     if spec.input_usd_per_1m <= 0 or spec.output_usd_per_1m <= 0:
         return None
     raw = (input_tokens * spec.input_usd_per_1m + output_tokens * spec.output_usd_per_1m) / 1_000_000
@@ -29,7 +29,7 @@ def estimate_cost(spec: ProviderSpec, input_tokens: int, output_tokens: int) -> 
 
 
 def _available(spec: ProviderSpec) -> bool:
-    return bool(spec.api_key and spec.model)
+    return bool(spec.api_key and spec.model and spec.base_url)
 
 
 def choose_provider(request: ChatRequest, settings: Settings) -> tuple[ProviderSpec, dict[str, Any]]:
@@ -40,7 +40,7 @@ def choose_provider(request: ChatRequest, settings: Settings) -> tuple[ProviderS
     hardware = get_hardware_status(settings)
     local = specs["ollama"]
     local_ready = settings.local_llm_enabled and bool(local.model) and hardware["local_llm"]["resource_check_passed"]
-    cloud_specs = [specs[name] for name in ("openrouter", "novita", "nvidia", "huggingface") if _available(specs[name])]
+    cloud_specs = [specs[name] for name in ("openrouter", "novita", "nvidia", "huggingface", "custom") if _available(specs[name])]
 
     if request.provider:
         selected = specs[request.provider]

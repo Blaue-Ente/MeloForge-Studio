@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     hf_input_usd_per_1m: float = 0.0
     hf_output_usd_per_1m: float = 0.0
 
+    # Own OpenAI-compatible endpoint (vLLM on Modal, a LAN server...). Billed per GPU time, not per token.
+    custom_llm_base_url: str = ""
+    custom_llm_api_key: str = ""
+    custom_llm_model: str = ""
+
     novita_video_cost_per_second_usd: float = 0.0
     novita_video_max_seconds: int = 8
     # Empty = the built-in Wan 2.2 T2V endpoint; otherwise a model of Novita's unified video API.
@@ -68,7 +73,7 @@ def get_settings() -> Settings:
     try:
         from app.services.secret_store import read_secret
 
-        secret_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token", "ace_step": "ace_step_api_key"}
+        secret_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token", "ace_step": "ace_step_api_key", "custom": "custom_llm_api_key"}
         for provider, field_name in secret_fields.items():
             secret = read_secret(provider)
             if secret:
