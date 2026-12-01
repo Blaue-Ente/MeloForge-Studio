@@ -38,7 +38,9 @@ async def _send(config: AceStepConfig, method: str, path: str, *, json_body: dic
     timeout = httpx.Timeout(WAKE_SECONDS if remote else local_timeout, connect=30.0 if remote else 3.0)
     while True:
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            # Modal answers a request still waiting after ~150 s with a 303 to the same host,
+            # where the client waits for the result: follow it (same origin, so the key stays).
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=remote, max_redirects=20) as client:
                 response = await client.request(method, url, headers=_headers(config), json=json_body)
             if not (remote and response.status_code in _RETRY_STATUS and time.monotonic() < deadline):
                 response.raise_for_status()

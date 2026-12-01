@@ -327,7 +327,7 @@
           },
           "env": {
             "ACE_STEP_ENABLED": "true",
-            "ACE_STEP_BASE_URL": "https://healthyaicreations--acestep-15-server.us-east.modal.direct",
+            "ACE_STEP_BASE_URL": "https://healthyaicreations--acestep-15-acestep-serve.us-east.modal.run",
             "ACE_STEP_MODEL": "acestep-v15-xl-turbo",
             "ACE_STEP_LM_ENABLED": "true",
             "ACE_STEP_COST_PER_SECOND_USD": "0.001"

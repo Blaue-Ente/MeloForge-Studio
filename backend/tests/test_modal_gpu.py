@@ -41,6 +41,21 @@ def test_remote_ace_step_retries_while_the_gpu_wakes(monkeypatch):
     assert calls == ["Bearer k-123"] * 3
 
 
+def test_remote_ace_step_follows_modal_wait_redirects(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.query.decode(), request.headers.get("authorization")))
+        if "__modal_attempt_token" not in str(request.url):
+            return httpx.Response(303, headers={"location": f"{MODAL_ACE}/release_task?__modal_attempt_token=t1"})
+        return httpx.Response(200, json={"data": {"task_id": "t-9"}})
+
+    _fake_async_client(monkeypatch, ace_step, handler)
+    result = asyncio.run(ace_step.submit_song(ace_step.AceStepConfig(MODAL_ACE, True, "k-123"), {"prompt": "x"}))
+    assert result["task_id"] == "t-9"
+    assert seen[1][1] == "__modal_attempt_token=t1" and seen[1][2] == "Bearer k-123"
+
+
 def test_local_ace_step_does_not_retry(monkeypatch):
     _fake_async_client(monkeypatch, ace_step, lambda _r: httpx.Response(503))
     with pytest.raises(httpx.HTTPStatusError):
