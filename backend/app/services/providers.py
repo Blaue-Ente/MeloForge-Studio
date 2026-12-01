@@ -48,6 +48,7 @@ def public_provider_status(settings: Settings) -> list[dict[str, Any]]:
             "input_usd_per_1m": spec.input_usd_per_1m,
             "output_usd_per_1m": spec.output_usd_per_1m,
             "video_cost_per_second_usd": settings.novita_video_cost_per_second_usd if key == "novita" else None,
+            "video_model": (settings.novita_video_model or "wan-2.2-t2v") if key == "novita" else None,
             "kind": spec.kind,
         }
         for key, spec in specs.items()
@@ -80,6 +81,11 @@ async def create_chat_completion(spec: ProviderSpec, messages: list[dict[str, st
 async def novita_create_video(settings: Settings, request_data: dict) -> dict:
     if not settings.novita_api_key:
         raise ValueError("NOVITA_API_KEY is not configured")
+    video_model = request_data.get("_novita_video_model") or ""
+    if video_model and video_model != "wan-2.2-t2v":
+        from app.services.novita_catalog import create_unified_video
+
+        return await create_unified_video(settings.novita_api_key, video_model, request_data)
     body = {
         "input": {"prompt": request_data["prompt"], "negative_prompt": request_data.get("negative_prompt", "")},
         "parameters": {"size": request_data["size"], "duration": request_data["duration"], "prompt_extend": True},

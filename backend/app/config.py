@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     novita_video_cost_per_second_usd: float = 0.0
     novita_video_max_seconds: int = 8
+    # Empty = the built-in Wan 2.2 T2V endpoint; otherwise a model of Novita's unified video API.
+    novita_video_model: str = ""
     primary_cloud_provider: str = "openrouter"
 
     # ACE-Step may run locally or behind a private endpoint managed by the user.

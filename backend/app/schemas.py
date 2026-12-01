@@ -139,11 +139,19 @@ class VisualizerRequest(BaseModel):
 
 class ProviderConfigUpdate(BaseModel):
     provider: Literal["openrouter", "novita", "nvidia", "huggingface"]
-    api_key: str = Field(min_length=8, max_length=500)
+    # Empty = keep the key already stored for this provider (only the model/prices change).
+    api_key: str | None = Field(default=None, max_length=500)
     model: str = Field(min_length=1, max_length=180)
     input_usd_per_1m: float | None = Field(default=None, ge=0, le=10000)
     output_usd_per_1m: float | None = Field(default=None, ge=0, le=10000)
     novita_video_cost_per_second_usd: float | None = Field(default=None, ge=0, le=100)
+    # Novita unified video model id; "" = built-in Wan 2.2 T2V.
+    novita_video_model: str | None = Field(default=None, max_length=120)
+
+
+class NovitaVideoModelsRequest(BaseModel):
+    # Optional: a key typed in the form before it is saved; otherwise the stored key is used.
+    api_key: str | None = Field(default=None, max_length=500)
 
 
 class AceStepConfigUpdate(BaseModel):

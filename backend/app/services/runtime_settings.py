@@ -10,7 +10,7 @@ from app.config import Settings
 _ALLOWED_FIELDS = {"default_mode", "max_task_budget_usd", "allow_cloud_fallback", "atelier_base_url"}
 _PROVIDER_FIELDS = {
     "openrouter": {"openrouter_model", "openrouter_input_usd_per_1m", "openrouter_output_usd_per_1m"},
-    "novita": {"novita_model", "novita_input_usd_per_1m", "novita_output_usd_per_1m", "novita_video_cost_per_second_usd"},
+    "novita": {"novita_model", "novita_input_usd_per_1m", "novita_output_usd_per_1m", "novita_video_cost_per_second_usd", "novita_video_model"},
     "nvidia": {"nvidia_model", "nvidia_input_usd_per_1m", "nvidia_output_usd_per_1m"},
     "huggingface": {"hf_model", "hf_input_usd_per_1m", "hf_output_usd_per_1m"},
     "ollama": {"local_llm_enabled", "local_llm_model"},

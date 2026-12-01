@@ -22,6 +22,7 @@ from app.schemas import (
     ElevenLabsKey,
     LyricsDraftRequest,
     LyricsEdit,
+    NovitaVideoModelsRequest,
     ProviderConfigUpdate,
     RuntimeSettingsUpdate,
     SongRequest,
@@ -37,6 +38,7 @@ from app.services import (
     jobs,
     library,
     local_llm,
+    novita_catalog,
     openrouter_catalog,
     progress,
     voice_clone,
@@ -127,6 +129,34 @@ async def openrouter_models():
         raise HTTPException(503, "Каталогът на OpenRouter не се зареди. Провери интернет връзката.")
 
 
+@app.get("/api/v1/providers/novita/models")
+async def novita_models():
+    """Novita chat models with live prices (public catalog, no key sent)."""
+    try:
+        return {"models": await asyncio.to_thread(novita_catalog.chat_models)}
+    except Exception:
+        raise HTTPException(503, "Каталогът на Novita не се зареди. Провери интернет връзката.")
+
+
+@app.post("/api/v1/providers/novita/video-models")
+async def novita_video_models(payload: NovitaVideoModelsRequest):
+    """Video models of Novita's unified API. Needs a key: the one typed in the form, else the stored one."""
+    api_key = (payload.api_key or "").strip() or settings.novita_api_key
+    builtin = {"id": novita_catalog.LEGACY_VIDEO_MODEL, "name": "Wan 2.2 T2V (вграден)", "builtin": True}
+    if not api_key:
+        return {"models": [builtin], "needs_key": True}
+    try:
+        models = await asyncio.to_thread(novita_catalog.video_models, api_key)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in {401, 403}:
+            raise HTTPException(400, "Novita не прие този ключ. Провери го в novita.ai → Key Management.")
+        raise HTTPException(502, "Каталогът с видео модели на Novita не отговори.")
+    except Exception:
+        raise HTTPException(503, "Каталогът с видео модели на Novita не се зареди. Провери интернет връзката.")
+    listed = [{"id": item["id"], "name": item["name"]} for item in models if item["id"] != builtin["id"]]
+    return {"models": [builtin, *sorted(listed, key=lambda item: item["id"])], "needs_key": False}
+
+
 @app.get("/api/v1/providers/openrouter/check")
 async def openrouter_check():
     """Is the stored OpenRouter key accepted? (free call, no tokens used)."""
@@ -137,8 +167,16 @@ async def openrouter_check():
 
 @app.post("/api/v1/providers/configure")
 async def configure_provider(payload: ProviderConfigUpdate):
+    key_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token"}
+    model_fields = {"openrouter": "openrouter_model", "novita": "novita_model", "nvidia": "nvidia_model", "huggingface": "hf_model"}
+    new_key = (payload.api_key or "").strip()
+    if new_key and len(new_key) < 8:
+        raise HTTPException(400, "Ключът е твърде кратък. Копирай целия ключ.")
+    api_key = new_key or getattr(settings, key_fields[payload.provider], "") or ""
+    if not api_key:
+        raise HTTPException(400, "Постави API ключа.")
     if payload.provider == "openrouter":
-        checked = await asyncio.to_thread(openrouter_catalog.check_key, payload.api_key.strip())
+        checked = await asyncio.to_thread(openrouter_catalog.check_key, api_key)
         if checked.get("ok") is False:
             raise HTTPException(400, "OpenRouter не прие този ключ (401). Копирай целия ключ отново от openrouter.ai → Keys; започва с sk-or-.")
     if payload.provider == "openrouter" and not (payload.input_usd_per_1m and payload.output_usd_per_1m):
@@ -150,14 +188,21 @@ async def configure_provider(payload: ProviderConfigUpdate):
         if not info:
             raise HTTPException(400, f"Моделът „{payload.model.strip()}“ не е намерен в каталога на OpenRouter. Избери от списъка.")
         payload.input_usd_per_1m, payload.output_usd_per_1m = info["input_usd_per_1m"], info["output_usd_per_1m"]
-    try:
-        store_secret(payload.provider, payload.api_key.strip())
-    except (OSError, RuntimeError, ValueError):
-        raise HTTPException(503, "Ключът не беше шифрован и записан локално.")
-
-    key_fields = {"openrouter": "openrouter_api_key", "novita": "novita_api_key", "nvidia": "nvidia_api_key", "huggingface": "hf_token"}
-    model_fields = {"openrouter": "openrouter_model", "novita": "novita_model", "nvidia": "nvidia_model", "huggingface": "hf_model"}
-    setattr(settings, key_fields[payload.provider], payload.api_key.strip())
+    if payload.provider == "novita" and not (payload.input_usd_per_1m and payload.output_usd_per_1m):
+        # A model picked from Novita's public catalog brings its own prices.
+        try:
+            info = await asyncio.to_thread(novita_catalog.chat_price, payload.model.strip())
+        except Exception:
+            info = None
+        if not info:
+            raise HTTPException(400, f"Моделът „{payload.model.strip()}“ не е намерен в каталога на Novita. Избери от списъка или въведи цените ръчно.")
+        payload.input_usd_per_1m, payload.output_usd_per_1m = info["input_usd_per_1m"], info["output_usd_per_1m"]
+    if new_key:
+        try:
+            store_secret(payload.provider, new_key)
+        except (OSError, RuntimeError, ValueError):
+            raise HTTPException(503, "Ключът не беше шифрован и записан локално.")
+        setattr(settings, key_fields[payload.provider], new_key)
     safe_values = {model_fields[payload.provider]: payload.model.strip()}
     prefix = "hf" if payload.provider == "huggingface" else payload.provider
     if payload.input_usd_per_1m is not None:
@@ -166,6 +211,9 @@ async def configure_provider(payload: ProviderConfigUpdate):
         safe_values[f"{prefix}_output_usd_per_1m"] = payload.output_usd_per_1m
     if payload.novita_video_cost_per_second_usd is not None and payload.provider == "novita":
         safe_values["novita_video_cost_per_second_usd"] = payload.novita_video_cost_per_second_usd
+    if payload.novita_video_model is not None and payload.provider == "novita":
+        video_model = payload.novita_video_model.strip()
+        safe_values["novita_video_model"] = "" if video_model == novita_catalog.LEGACY_VIDEO_MODEL else video_model
     try:
         update_provider_preferences(settings, payload.provider, safe_values)
     except OSError:
@@ -290,7 +338,8 @@ async def create_video_quote(request: VideoRequest):
     budget = request.max_cost_usd if request.max_cost_usd is not None else settings.max_task_budget_usd
     if estimate > budget:
         raise HTTPException(402, f"Оценката ${estimate:.4f} надхвърля лимита ${budget:.2f}.")
-    job = jobs.create("video", request.model_dump(exclude={"max_cost_usd"}), estimate)
+    # Pin the video model at quote time so a later settings change can't alter a confirmed job.
+    job = jobs.create("video", {**request.model_dump(exclude={"max_cost_usd"}), "_novita_video_model": settings.novita_video_model}, estimate)
     return {**job.__dict__, "max_cost_usd": budget, "estimate_note": "Тарифата от локалния .env плюс 25% резерв; потвърди преди изпращане."}
 
 
@@ -348,7 +397,7 @@ async def draft_lyrics(request: LyricsDraftRequest):
     # Song text quality matters and a cloud draft costs about a tenth of a cent: when a cloud model
     # is connected, lyrics use it even in local-first mode (unless a provider is picked explicitly).
     lyrics_mode = "cloud_quality" if not request.provider and local_llm.cloud_configured(settings) else None
-    chat_request = ChatRequest(messages=messages, provider=request.provider, mode=lyrics_mode, max_output_tokens=min(6000, 2500 + request.duration_seconds * 8), max_cost_usd=request.max_cost_usd)
+    chat_request = ChatRequest(messages=messages, provider=request.provider, mode=lyrics_mode, max_output_tokens=min(4096, 2500 + request.duration_seconds * 8), max_cost_usd=request.max_cost_usd)
     try:
         selected, decision = choose_provider(chat_request, settings)
         if selected.kind == "local":
