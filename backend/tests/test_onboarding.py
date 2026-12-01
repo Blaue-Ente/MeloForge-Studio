@@ -61,3 +61,21 @@ def test_env_values_go_to_config(tmp_path, monkeypatch):
     text = env.read_text(encoding="utf-8")
     assert "LOCAL_LLM_ENABLED=true" in text and "LOCAL_LLM_MODEL=qwen3:4b" in text
     assert "ACE_STEP_ENABLED=true" in text and state.exists()
+
+
+def test_env_check_reads_env_file_and_secret_skips_without_terminal(tmp_path, monkeypatch):
+    monkeypatch.delenv("CUSTOM_LLM_API_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    c = {"env_file": str(env_file)}
+    item = {"id": "x", "name": "x", "check": {"env": "CUSTOM_LLM_API_KEY"},
+            "install": {"kind": "secret", "env": "CUSTOM_LLM_API_KEY", "text": "key"}}
+    assert ob.is_present(item, {}, c) is False
+    monkeypatch.setattr("sys.stdin", None)
+    assert ob.install(item, c, lambda _m: None) is False
+    env_file.write_text("CUSTOM_LLM_API_KEY=abc\n", encoding="utf-8")
+    assert ob.is_present(item, {}, c) is True
+
+
+def test_cloud_llm_is_offered_on_any_machine(tmp_path):
+    plan = plan_for(tmp_path, vram=0, ram=8, vendor="none")
+    assert picked(plan, "cloud_llm") == ["bggpt-27b-modal"]

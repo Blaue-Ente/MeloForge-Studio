@@ -308,7 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     lyrics_cmd = sub.add_parser("lyrics", help="Draft ACE-Step-tagged lyrics with the routed LLM")
     song_brief(lyrics_cmd)
-    lyrics_cmd.add_argument("--provider", choices=["ollama", "openrouter", "novita", "nvidia", "huggingface"])
+    lyrics_cmd.add_argument("--provider", choices=["ollama", "openrouter", "novita", "nvidia", "huggingface", "custom"])
     lyrics_cmd.add_argument("--out", help="Write lyrics to this file")
     lyrics_cmd.add_argument("--themes", help='Trend themes, separated by ";" (from the trends command)')
     lyrics_cmd.set_defaults(func=cmd_lyrics)
@@ -336,7 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     trends_cmd.add_argument("--language", choices=["bg", "en"], default="bg")
     trends_cmd.add_argument("--no-analyze", action="store_true", help="Chart statistics only, no LLM")
     trends_cmd.add_argument("--refresh", action="store_true", help="Ignore the 6 h cache")
-    trends_cmd.add_argument("--provider", choices=["ollama", "openrouter", "novita", "nvidia", "huggingface"])
+    trends_cmd.add_argument("--provider", choices=["ollama", "openrouter", "novita", "nvidia", "huggingface", "custom"])
     trends_cmd.add_argument("--top", type=int, default=10)
     trends_cmd.set_defaults(func=cmd_trends)
 

@@ -194,6 +194,33 @@
       ]
     },
     {
+      "id": "cloud_llm",
+      "label": "Облачен LLM",
+      "pick": "all",
+      "items": [
+        {
+          "id": "bggpt-27b-modal",
+          "name": "BgGPT 27B (облак, Modal, по избор)",
+          "score": 10,
+          "size_gb": 0,
+          "requires": {},
+          "check": {
+            "env": "CUSTOM_LLM_API_KEY"
+          },
+          "install": {
+            "kind": "secret",
+            "env": "CUSTOM_LLM_API_KEY",
+            "text": "BgGPT-Gemma-3-27B (INSAIT) на собствения vLLM в Modal: стойността на LLM_API_KEY от Modal secret llm-api-key."
+          },
+          "env": {
+            "CUSTOM_LLM_BASE_URL": "https://healthyaicreations--bggpt27b-server.us-east.modal.direct/v1",
+            "CUSTOM_LLM_MODEL": "llm"
+          },
+          "why": "най-добрият български текст за песни; плаща се само GPU времето в Modal, първата заявка след пауза чака ~4 мин."
+        }
+      ]
+    },
+    {
       "id": "music",
       "label": "Музика",
       "pick": "best",

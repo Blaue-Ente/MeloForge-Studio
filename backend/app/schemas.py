@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import AnyHttpUrl, BaseModel, Field
 
-ProviderName = Literal["ollama", "openrouter", "novita", "nvidia", "huggingface"]
+ProviderName = Literal["ollama", "openrouter", "novita", "nvidia", "huggingface", "custom"]
 
 
 class ChatMessage(BaseModel):

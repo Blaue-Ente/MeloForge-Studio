@@ -23,3 +23,11 @@ def test_unpriced_cloud_request_is_blocked():
         assert error.code == "cloud_price_missing"
     else:
         raise AssertionError("An unpriced paid request must be blocked")
+
+
+def test_own_endpoint_is_routed_at_zero_token_cost():
+    settings = Settings(custom_llm_base_url="https://example/v1", custom_llm_api_key="dummy-key", custom_llm_model="llm")
+    request = ChatRequest(messages=[ChatMessage(role="user", content="Write a chorus")])
+    spec, _info = choose_provider(request, settings)
+    assert spec.name == "custom" and spec.base_url == "https://example/v1"
+    assert estimate_cost(spec, 1000, 500) == 0.0

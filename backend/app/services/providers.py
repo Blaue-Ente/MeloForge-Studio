@@ -24,6 +24,7 @@ def provider_specs(settings: Settings) -> dict[str, ProviderSpec]:
         "novita": ProviderSpec("novita", "https://api.novita.ai/openai", settings.novita_api_key, settings.novita_model, settings.novita_input_usd_per_1m, settings.novita_output_usd_per_1m),
         "nvidia": ProviderSpec("nvidia", "https://integrate.api.nvidia.com/v1", settings.nvidia_api_key, settings.nvidia_model, settings.nvidia_input_usd_per_1m, settings.nvidia_output_usd_per_1m),
         "huggingface": ProviderSpec("huggingface", "https://router.huggingface.co/v1", settings.hf_token, settings.hf_model, settings.hf_input_usd_per_1m, settings.hf_output_usd_per_1m),
+        "custom": ProviderSpec("custom", settings.custom_llm_base_url, settings.custom_llm_api_key, settings.custom_llm_model, 0, 0),
     }
 
 
@@ -41,16 +42,17 @@ def public_provider_status(settings: Settings) -> list[dict[str, Any]]:
         "novita": "OpenAI-compatible LLM API; separate async video API",
         "nvidia": "NVIDIA NIM hosted LLM API",
         "huggingface": "Inference Providers chat endpoint and task-specific clients",
+        "custom": "Own OpenAI-compatible endpoint (e.g. vLLM on Modal), billed per GPU time",
     }
-    labels = {"ollama": "Ollama", "openrouter": "OpenRouter", "novita": "Novita", "nvidia": "NVIDIA", "huggingface": "Hugging Face"}
+    labels = {"ollama": "Ollama", "openrouter": "OpenRouter", "novita": "Novita", "nvidia": "NVIDIA", "huggingface": "Hugging Face", "custom": "Own endpoint"}
     return [
         {
             "id": key,
             "name": labels[key],
             "description": descriptions[key],
-            "configured": bool(spec.api_key and spec.model) if spec.kind == "cloud" else bool(settings.local_llm_enabled and spec.model),
+            "configured": bool(spec.api_key and spec.model and spec.base_url) if spec.kind == "cloud" else bool(settings.local_llm_enabled and spec.model),
             "model": spec.model or None,
-            "pricing_configured": spec.kind == "local" or (spec.input_usd_per_1m > 0 and spec.output_usd_per_1m > 0),
+            "pricing_configured": spec.kind == "local" or key == "custom" or (spec.input_usd_per_1m > 0 and spec.output_usd_per_1m > 0),
             "input_usd_per_1m": spec.input_usd_per_1m,
             "output_usd_per_1m": spec.output_usd_per_1m,
             "video_cost_per_second_usd": settings.novita_video_cost_per_second_usd if key == "novita" else None,
@@ -71,7 +73,8 @@ async def create_chat_completion(spec: ProviderSpec, messages: list[dict[str, st
         # thinking and return empty content; song lyrics need little reasoning.
         payload["reasoning"] = {"effort": "low", "exclude": True}
     # Local models on a laptop CPU/GPU can need several minutes for a full song text.
-    read_timeout = 420.0 if spec.kind == "local" else 120.0
+    # A scale-to-zero GPU endpoint (Modal) needs ~4 minutes to wake up on the first request.
+    read_timeout = 420.0 if spec.kind == "local" or spec.name == "custom" else 120.0
     async with httpx.AsyncClient(timeout=httpx.Timeout(read_timeout, connect=15.0)) as client:
         response = await client.post(f"{spec.base_url.rstrip('/')}/chat/completions", headers=headers, json=payload)
         response.raise_for_status()
