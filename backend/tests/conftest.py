@@ -1,4 +1,38 @@
+import os
+import tempfile
+from pathlib import Path
+
 import pytest
+
+# Tests must never see the user's real configuration: Music/.env enables paid endpoints
+# (Modal GPUs, cloud LLMs) and the Windows secret store holds their keys. Both are cut off
+# here, before app.main creates its settings at import time.
+_EMPTY_ENV = Path(tempfile.mkdtemp(prefix="meloforge-tests-")) / "empty.env"
+_EMPTY_ENV.write_text("", encoding="utf-8")
+os.environ["MELOFORGE_ENV_FILE"] = str(_EMPTY_ENV)
+for _name in list(os.environ):
+    if _name.startswith(("ACE_STEP_", "MODAL_VIDEO_", "CUSTOM_LLM_", "OPENROUTER_", "NOVITA_", "NVIDIA_", "HF_", "LOCAL_LLM_")):
+        del os.environ[_name]
+
+from app.services import secret_store  # noqa: E402
+
+secret_store.read_secret = lambda _name: None
+
+
+@pytest.fixture(autouse=True)
+def _no_real_network(monkeypatch):
+    """Any HTTP request that is not answered by a test's MockTransport fails loudly instead of
+    reaching a real (possibly paid) endpoint."""
+    import httpx
+
+    def refuse(self, request):
+        raise RuntimeError(f"Test tried a real network call: {request.method} {request.url.host}")
+
+    async def refuse_async(self, request):
+        refuse(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_async)
 
 
 @pytest.fixture(autouse=True)
