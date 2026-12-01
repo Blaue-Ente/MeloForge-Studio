@@ -3,11 +3,19 @@
 The connector only submits work after a user confirmed a server-side quote.
 """
 
+import asyncio
 import json
+import time
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
+
+# A scale-to-zero GPU endpoint (Modal) answers 502/503/504 or times out while the container
+# wakes up: ~1 minute to load cached weights, plus a wait for a free GPU.
+WAKE_SECONDS = 300.0
+RETRY_PAUSE = 5.0
+_RETRY_STATUS = {502, 503, 504}
 
 
 @dataclass(frozen=True)
@@ -15,6 +23,30 @@ class AceStepConfig:
     base_url: str
     enabled: bool = False
     api_key: str = ""
+
+
+def is_local(base_url: str) -> bool:
+    return urlparse(base_url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+async def _send(config: AceStepConfig, method: str, path: str, *, json_body: dict | None = None,
+                local_timeout: float, remote: bool | None = None) -> httpx.Response:
+    """One request; a remote endpoint gets retries on wake-up errors until WAKE_SECONDS pass."""
+    remote = (not is_local(config.base_url)) if remote is None else remote
+    url = f"{config.base_url.rstrip('/')}{path}"
+    deadline = time.monotonic() + WAKE_SECONDS
+    timeout = httpx.Timeout(WAKE_SECONDS if remote else local_timeout, connect=30.0 if remote else 3.0)
+    while True:
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.request(method, url, headers=_headers(config), json=json_body)
+            if not (remote and response.status_code in _RETRY_STATUS and time.monotonic() < deadline):
+                response.raise_for_status()
+                return response
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError):
+            if not remote or time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(RETRY_PAUSE)
 
 
 def _headers(config: AceStepConfig) -> dict[str, str]:
@@ -27,19 +59,15 @@ def _headers(config: AceStepConfig) -> dict[str, str]:
 async def list_models(config: AceStepConfig) -> dict:
     if not config.enabled or not config.base_url:
         raise RuntimeError("ACE-Step is not configured")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
-        response = await client.get(f"{config.base_url.rstrip('/')}/v1/models", headers=_headers(config))
-        response.raise_for_status()
-        return response.json()
+    response = await _send(config, "GET", "/v1/models", local_timeout=8.0)
+    return response.json()
 
 
 async def submit_song(config: AceStepConfig, payload: dict) -> dict:
     if not config.enabled or not config.base_url:
         raise RuntimeError("ACE-Step is not configured")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=8.0)) as client:
-        response = await client.post(f"{config.base_url.rstrip('/')}/release_task", headers=_headers(config), json=payload)
-        response.raise_for_status()
-        body = response.json()
+    response = await _send(config, "POST", "/release_task", json_body=payload, local_timeout=30.0)
+    body = response.json()
     data = body.get("data") or {}
     task_id = data.get("task_id") or body.get("task_id")
     if not task_id:
@@ -50,14 +78,10 @@ async def submit_song(config: AceStepConfig, payload: dict) -> dict:
 async def song_status(config: AceStepConfig, task_id: str) -> dict:
     if not config.enabled or not config.base_url:
         raise RuntimeError("ACE-Step is not configured")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
-        response = await client.post(
-            f"{config.base_url.rstrip('/')}/query_result",
-            headers=_headers(config),
-            json={"task_id_list": [task_id]},
-        )
-        response.raise_for_status()
-        body = response.json()
+    # Polling stays short: a failed poll is retried by the next one.
+    response = await _send(config, "POST", "/query_result", json_body={"task_id_list": [task_id]},
+                           local_timeout=20.0, remote=False)
+    body = response.json()
     entries = body.get("data") or []
     task = next((item for item in entries if str(item.get("task_id")) == task_id), None)
     if task is None:
