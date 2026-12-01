@@ -1,3 +1,5 @@
+import pytest
+
 from app.services import novita_catalog as nc
 
 
@@ -18,19 +20,21 @@ def test_decimal_price_falls_back_to_integer_units():
     assert nc._decimal({"prompt": {"price_per_m_decimal": "0.3"}}, "prompt", 9999) == 0.3
 
 
-def test_extract_video_models_from_list_and_dict_envelopes():
-    listed = nc._extract_video_models({"data": [{"model": "kling-t2v", "json_schema": {"properties": {"prompt": {}}}}]})
-    keyed = nc._extract_video_models({"configs": {"wan2.6-t2v": {"json_schema": '{"properties": {"prompt": {}}}'}}})
-    assert listed[0]["id"] == "kling-t2v" and listed[0]["schema"]["properties"] == {"prompt": {}}
-    assert keyed[0]["id"] == "wan2.6-t2v" and keyed[0]["schema"]["properties"] == {"prompt": {}}
+def test_retired_or_unknown_video_models_fall_back_to_minimax_h3():
+    assert nc.video_model("wan-2.2-t2v")["id"] == "MiniMax-H3"
+    assert nc.video_model("")["id"] == "MiniMax-H3"
+    assert nc.video_model("MiniMax-H3-Max")["id"] == "MiniMax-H3-Max"
 
 
-def test_unified_body_follows_schema_and_never_rounds_duration_up():
-    schema = {"properties": {"prompt": {}, "duration": {"enum": [5, 10]}, "aspect_ratio": {"enum": ["16:9", "9:16"]}}}
-    body = nc.build_unified_body("kling-t2v", schema, {"prompt": "p", "duration": 8, "size": "720*1280", "seed": 3})
-    assert body == {"model": "kling-t2v", "prompt": "p", "duration": 5, "aspect_ratio": "9:16"}
+def test_minimax_body_matches_documented_schema():
+    body = nc.minimax_body({"prompt": "neon city", "negative_prompt": "blur", "duration": 8, "size": "720*1280",
+                            "_novita_video_model": "MiniMax-H3"})
+    assert body == {"model": "MiniMax-H3", "content": [{"type": "text", "text": "neon city\nAvoid: blur"}],
+                    "resolution": "768P", "duration": 8, "ratio": "9:16"}
 
 
-def test_unified_body_without_schema_sends_common_fields():
-    body = nc.build_unified_body("x", {}, {"prompt": "p", "duration": 5, "size": "1280*720"})
-    assert body["model"] == "x" and body["prompt"] == "p" and body["resolution"] == "720p" and body["aspect_ratio"] == "16:9"
+def test_minimax_body_clamps_duration_and_rejects_unsupported_resolution():
+    body = nc.minimax_body({"prompt": "p", "duration": 4, "size": "624*624", "_novita_video_model": "MiniMax-H3-Max"})
+    assert body["duration"] == 5 and body["ratio"] == "1:1" and body["resolution"] == "768P"
+    with pytest.raises(ValueError):
+        nc.minimax_body({"prompt": "p", "duration": 5, "resolution": "2K", "_novita_video_model": "MiniMax-H3-Max"})

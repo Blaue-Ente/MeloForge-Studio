@@ -27,6 +27,12 @@ def provider_specs(settings: Settings) -> dict[str, ProviderSpec]:
     }
 
 
+def _novita_video_model_id(settings: Settings) -> str:
+    from app.services.novita_catalog import video_model
+
+    return video_model(settings.novita_video_model)["id"]
+
+
 def public_provider_status(settings: Settings) -> list[dict[str, Any]]:
     specs = provider_specs(settings)
     descriptions = {
@@ -48,7 +54,7 @@ def public_provider_status(settings: Settings) -> list[dict[str, Any]]:
             "input_usd_per_1m": spec.input_usd_per_1m,
             "output_usd_per_1m": spec.output_usd_per_1m,
             "video_cost_per_second_usd": settings.novita_video_cost_per_second_usd if key == "novita" else None,
-            "video_model": (settings.novita_video_model or "wan-2.2-t2v") if key == "novita" else None,
+            "video_model": _novita_video_model_id(settings) if key == "novita" else None,
             "kind": spec.kind,
         }
         for key, spec in specs.items()
@@ -81,27 +87,15 @@ async def create_chat_completion(spec: ProviderSpec, messages: list[dict[str, st
 async def novita_create_video(settings: Settings, request_data: dict) -> dict:
     if not settings.novita_api_key:
         raise ValueError("NOVITA_API_KEY is not configured")
-    video_model = request_data.get("_novita_video_model") or ""
-    if video_model and video_model != "wan-2.2-t2v":
-        from app.services.novita_catalog import create_unified_video
+    # Novita retired the Wan 2.2 route; every video now goes through MiniMax H3.
+    from app.services.novita_catalog import create_video
 
-        return await create_unified_video(settings.novita_api_key, video_model, request_data)
-    body = {
-        "input": {"prompt": request_data["prompt"], "negative_prompt": request_data.get("negative_prompt", "")},
-        "parameters": {"size": request_data["size"], "duration": request_data["duration"], "prompt_extend": True},
-    }
-    if request_data.get("seed") is not None:
-        body["parameters"]["seed"] = request_data["seed"]
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post("https://api.novita.ai/v3/async/wan-2.2-t2v", headers={"Authorization": f"Bearer {settings.novita_api_key}"}, json=body)
-        response.raise_for_status()
-        return response.json()
+    return await create_video(settings.novita_api_key, request_data)
 
 
 async def novita_video_status(settings: Settings, task_id: str) -> dict:
     if not settings.novita_api_key:
         raise ValueError("NOVITA_API_KEY is not configured")
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get("https://api.novita.ai/v3/async/task-result", params={"task_id": task_id}, headers={"Authorization": f"Bearer {settings.novita_api_key}"})
-        response.raise_for_status()
-        return response.json()
+    from app.services.novita_catalog import video_status
+
+    return await video_status(settings.novita_api_key, task_id)

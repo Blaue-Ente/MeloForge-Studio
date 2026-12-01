@@ -24,7 +24,10 @@ class VideoRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=800)
     negative_prompt: str = Field(default="", max_length=500)
     size: Literal["832*480", "480*832", "624*624", "1280*720", "720*1280", "1920*1080", "1080*1920"] = "1280*720"
-    duration: Literal[5, 8] = 5
+    duration: int = Field(default=5, ge=4, le=15)
+    # Novita video model and resolution; None = the model saved in Resource Manager and its default resolution.
+    video_model: str | None = Field(default=None, max_length=60)
+    resolution: Literal["480P", "768P", "2K"] | None = None
     seed: int | None = Field(default=None, ge=0, le=2147483647)
     max_cost_usd: float | None = Field(default=None, ge=0, le=100)
 
@@ -145,13 +148,8 @@ class ProviderConfigUpdate(BaseModel):
     input_usd_per_1m: float | None = Field(default=None, ge=0, le=10000)
     output_usd_per_1m: float | None = Field(default=None, ge=0, le=10000)
     novita_video_cost_per_second_usd: float | None = Field(default=None, ge=0, le=100)
-    # Novita unified video model id; "" = built-in Wan 2.2 T2V.
+    # Default Novita video model (e.g. "MiniMax-H3").
     novita_video_model: str | None = Field(default=None, max_length=120)
-
-
-class NovitaVideoModelsRequest(BaseModel):
-    # Optional: a key typed in the form before it is saved; otherwise the stored key is used.
-    api_key: str | None = Field(default=None, max_length=500)
 
 
 class AceStepConfigUpdate(BaseModel):

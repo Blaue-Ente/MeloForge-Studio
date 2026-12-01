@@ -1,30 +1,35 @@
-"""Novita model catalogs: chat models (public, with prices) and video models (needs a key).
+"""Novita model catalogs: chat models (public, with prices) and video models.
 
 Chat: GET https://api.novita.ai/openai/v1/models is public and returns each model's
 price per 1M tokens as a decimal string (``pricing.prompt.price_per_m_decimal``).
 
-Video: the unified API (POST /v3/video/create, polled through /v3/async/task-result)
-takes ``model`` plus model-specific fields. The fields come from
-GET /v3/admin/video-unify-api/config, which returns a ``json_schema`` per model and
-requires an API key. Its exact envelope is not documented, so parsing is defensive.
+Video: Novita retired its per-model ``/v3/async/<model>`` routes (Wan 2.2 and others
+answer "route not found") and offers no listing endpoint. What works is MiniMax H3:
+POST /v3/minimax-en/v2/video_generation, polled through
+GET /v3/minimax-en/v2/query/video_generation/{task_id} (docs: model-apis-minimax-h3).
+The video catalog below is therefore static and mirrors that documentation.
 """
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 
 import httpx
 
 CHAT_MODELS_URL = "https://api.novita.ai/openai/v1/models"
-VIDEO_CONFIG_URL = "https://api.novita.ai/v3/admin/video-unify-api/config"
-VIDEO_CREATE_URL = "https://api.novita.ai/v3/video/create"
-# The original built-in endpoint; kept as the default so existing setups keep working.
-LEGACY_VIDEO_MODEL = "wan-2.2-t2v"
+MINIMAX_BASE = "https://api.novita.ai/v3/minimax-en/v2"
+
+# Text-to-video models Novita accepts on the MiniMax route (checked against the live API).
+VIDEO_MODELS: tuple[dict, ...] = (
+    {"id": "MiniMax-H3", "name": "MiniMax H3", "resolutions": ["768P", "2K"], "min_seconds": 4, "max_seconds": 15},
+    {"id": "MiniMax-H3-Max", "name": "MiniMax H3 Max", "resolutions": ["480P", "768P"], "min_seconds": 5, "max_seconds": 15},
+)
+DEFAULT_VIDEO_MODEL = "MiniMax-H3"
+# Ratios MiniMax accepts for text-to-video ("adaptive" is not allowed there).
+_RATIOS = {"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}
 
 _chat_cache: dict = {"at": 0.0, "models": {}}
-_video_cache: dict = {"at": 0.0, "models": []}
 
 
 def _decimal(pricing: dict, side: str, fallback: Any) -> float:
@@ -77,110 +82,51 @@ def chat_price(model_id: str) -> dict | None:
     return chat_catalog().get(model_id)
 
 
-def _model_name(entry: dict) -> str | None:
-    for key in ("model", "model_name", "name", "id", "model_id"):
-        value = entry.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
+def video_model(model_id: str | None) -> dict:
+    """The catalog entry for a video model; unknown or retired ids (e.g. Wan 2.2) fall back to the default."""
+    return next((item for item in VIDEO_MODELS if item["id"] == model_id),
+                next(item for item in VIDEO_MODELS if item["id"] == DEFAULT_VIDEO_MODEL))
 
 
-def _extract_video_models(payload: Any) -> list[dict]:
-    """Find every model entry that carries a ``json_schema``, whatever the envelope looks like."""
-    found: dict[str, dict] = {}
-
-    def walk(node: Any, key_hint: str | None = None) -> None:
-        if isinstance(node, dict):
-            if "json_schema" in node:
-                name = _model_name(node) or key_hint
-                if name and name not in found:
-                    schema = node.get("json_schema")
-                    if isinstance(schema, str):
-                        try:
-                            schema = json.loads(schema)
-                        except ValueError:
-                            schema = {}
-                    found[name] = {
-                        "id": name,
-                        "name": node.get("display_name") or node.get("title") or name,
-                        "schema": schema if isinstance(schema, dict) else {},
-                    }
-                return
-            for child_key, child in node.items():
-                walk(child, child_key if isinstance(child_key, str) else None)
-        elif isinstance(node, list):
-            for child in node:
-                walk(child, key_hint)
-
-    walk(payload)
-    return list(found.values())
-
-
-def video_models(api_key: str, timeout: float = 20) -> list[dict]:
-    """Video models available to this key: [{id, name, schema}]; cached for 1 hour."""
-    if _video_cache["models"] and time.time() - _video_cache["at"] < 3600:
-        return _video_cache["models"]
-    response = httpx.get(VIDEO_CONFIG_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout)
-    response.raise_for_status()
-    models = _extract_video_models(response.json())
-    _video_cache.update(at=time.time(), models=models)
-    return models
-
-
-def video_model(api_key: str, model_id: str) -> dict | None:
-    return next((item for item in video_models(api_key) if item["id"] == model_id), None)
-
-
-def _properties(schema: dict) -> dict:
-    props = schema.get("properties")
-    return props if isinstance(props, dict) else {}
-
-
-def _closest(value: Any, options: list) -> Any:
-    numeric = [item for item in options if isinstance(item, (int, float))]
-    if numeric and isinstance(value, (int, float)):
-        # Never round up: a longer clip would cost more than the confirmed quote.
-        not_longer = [item for item in numeric if item <= value]
-        return max(not_longer) if not_longer else min(numeric)
-    return value if value in options else options[0]
-
-
-def build_unified_body(model_id: str, schema: dict, request_data: dict) -> dict:
-    """Map MeloForge's video request onto the fields this model's schema accepts."""
-    props = _properties(schema)
-    width, _, height = str(request_data.get("size", "1280*720")).partition("*")
+def ratio_for_size(size: str) -> str:
+    """Map MeloForge's "W*H" size to a MiniMax ratio."""
+    if size in _RATIOS:
+        return size
+    width, _, height = str(size).partition("*")
     try:
         w, h = int(width), int(height)
     except ValueError:
-        w, h = 1280, 720
-    aspect = "16:9" if w > h else "9:16" if h > w else "1:1"
-    resolution = f"{min(w, h)}p"
-    candidates = {
-        "prompt": request_data.get("prompt"),
-        "negative_prompt": request_data.get("negative_prompt") or None,
-        "duration": request_data.get("duration"),
-        "seed": request_data.get("seed"),
-        "aspect_ratio": aspect,
-        "resolution": resolution,
-        "size": request_data.get("size"),
-    }
-    body: dict[str, Any] = {"model": model_id}
-    for key, value in candidates.items():
-        if value is None or (props and key not in props):
-            continue
-        options = (props.get(key) or {}).get("enum") if props else None
-        if isinstance(options, list) and options:
-            value = _closest(value, options)
-        body[key] = value
-    if "prompt" not in body:
-        body["prompt"] = request_data.get("prompt")
-    return body
+        return "16:9"
+    return "16:9" if w > h else "9:16" if h > w else "1:1"
 
 
-async def create_unified_video(api_key: str, model_id: str, request_data: dict) -> dict:
-    entry = video_model(api_key, model_id)
-    body = build_unified_body(model_id, (entry or {}).get("schema") or {}, request_data)
+def minimax_body(request_data: dict) -> dict:
+    """Request body for POST /v3/minimax-en/v2/video_generation."""
+    model = video_model(request_data.get("_novita_video_model"))
+    resolution = request_data.get("resolution") or ("768P" if "768P" in model["resolutions"] else model["resolutions"][0])
+    if resolution not in model["resolutions"]:
+        raise ValueError(f"{model['id']} does not support {resolution}")
+    duration = int(request_data.get("duration") or 5)
+    duration = max(model["min_seconds"], min(model["max_seconds"], duration))
+    text = str(request_data.get("prompt") or "").strip()
+    negative = str(request_data.get("negative_prompt") or "").strip()
+    if negative:
+        # MiniMax has no negative-prompt field; say it in the prompt instead.
+        text = f"{text}\nAvoid: {negative}"
+    return {"model": model["id"], "content": [{"type": "text", "text": text[:7000]}],
+            "resolution": resolution, "duration": duration, "ratio": ratio_for_size(request_data.get("size", "1280*720"))}
+
+
+async def create_video(api_key: str, request_data: dict) -> dict:
     async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(VIDEO_CREATE_URL, headers={"Authorization": f"Bearer {api_key}"}, json=body)
+        response = await client.post(f"{MINIMAX_BASE}/video_generation", headers={"Authorization": f"Bearer {api_key}"},
+                                     json=minimax_body(request_data))
+        response.raise_for_status()
+        return response.json()
+
+
+async def video_status(api_key: str, task_id: str) -> dict:
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.get(f"{MINIMAX_BASE}/query/video_generation/{task_id}", headers={"Authorization": f"Bearer {api_key}"})
         response.raise_for_status()
         return response.json()
