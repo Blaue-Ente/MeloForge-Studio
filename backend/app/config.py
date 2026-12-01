@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     novita_video_cost_per_second_usd: float = 0.0
     novita_video_max_seconds: int = 8
-    # Empty = the built-in Wan 2.2 T2V endpoint; otherwise a model of Novita's unified video API.
+    # Novita video model (MiniMax route); empty or retired ids fall back to MiniMax-H3.
     novita_video_model: str = ""
     primary_cloud_provider: str = "openrouter"
     # Which video service a new clip uses: auto = Modal LTX when it is enabled, else Novita.
@@ -71,6 +71,8 @@ class Settings(BaseSettings):
 
     # Atelier video studio (music videos from a song package). Loopback only.
     atelier_base_url: str = "http://127.0.0.1:8765"
+    # Atelier's source folder, so MeloForge can start it; empty = look next to this checkout.
+    atelier_home: str = ""
 
     def origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

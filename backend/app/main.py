@@ -24,7 +24,6 @@ from app.schemas import (
     ElevenLabsKey,
     LyricsDraftRequest,
     LyricsEdit,
-    NovitaVideoModelsRequest,
     ProviderConfigUpdate,
     RuntimeSettingsUpdate,
     SongRequest,
@@ -141,23 +140,11 @@ async def novita_models():
         raise HTTPException(503, "Каталогът на Novita не се зареди. Провери интернет връзката.")
 
 
-@app.post("/api/v1/providers/novita/video-models")
-async def novita_video_models(payload: NovitaVideoModelsRequest):
-    """Video models of Novita's unified API. Needs a key: the one typed in the form, else the stored one."""
-    api_key = (payload.api_key or "").strip() or settings.novita_api_key
-    builtin = {"id": novita_catalog.LEGACY_VIDEO_MODEL, "name": "Wan 2.2 T2V (вграден)", "builtin": True}
-    if not api_key:
-        return {"models": [builtin], "needs_key": True}
-    try:
-        models = await asyncio.to_thread(novita_catalog.video_models, api_key)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code in {401, 403}:
-            raise HTTPException(400, "Novita не прие този ключ. Провери го в novita.ai → Key Management.")
-        raise HTTPException(502, "Каталогът с видео модели на Novita не отговори.")
-    except Exception:
-        raise HTTPException(503, "Каталогът с видео модели на Novita не се зареди. Провери интернет връзката.")
-    listed = [{"id": item["id"], "name": item["name"]} for item in models if item["id"] != builtin["id"]]
-    return {"models": [builtin, *sorted(listed, key=lambda item: item["id"])], "needs_key": False}
+@app.get("/api/v1/providers/novita/video-models")
+async def novita_video_models():
+    """Video models Novita accepts (MiniMax route), plus the saved default and the duration cap."""
+    return {"models": list(novita_catalog.VIDEO_MODELS), "default": novita_catalog.video_model(settings.novita_video_model)["id"],
+            "max_seconds": settings.novita_video_max_seconds, "configured": bool(settings.novita_api_key)}
 
 
 @app.get("/api/v1/providers/openrouter/check")
@@ -224,8 +211,7 @@ async def configure_provider(payload: ProviderConfigUpdate):
     if payload.novita_video_cost_per_second_usd is not None and payload.provider == "novita":
         safe_values["novita_video_cost_per_second_usd"] = payload.novita_video_cost_per_second_usd
     if payload.novita_video_model is not None and payload.provider == "novita":
-        video_model = payload.novita_video_model.strip()
-        safe_values["novita_video_model"] = "" if video_model == novita_catalog.LEGACY_VIDEO_MODEL else video_model
+        safe_values["novita_video_model"] = novita_catalog.video_model(payload.novita_video_model.strip())["id"]
     try:
         update_provider_preferences(settings, payload.provider, safe_values)
     except OSError:
@@ -415,6 +401,8 @@ async def _create_modal_video_quote(request: VideoRequest) -> dict:
         raise HTTPException(409, "Modal видео няма адрес или ключ (MODAL_VIDEO_BASE_URL / MODAL_VIDEO_API_KEY).")
     if settings.modal_video_cost_per_second_usd <= 0:
         raise HTTPException(409, "Задай MODAL_VIDEO_COST_PER_SECOND_USD, за да има оценка преди GPU времето.")
+    if request.duration > 10:
+        raise HTTPException(400, "Modal LTX прави клипове до 10 секунди.")
     estimate = round(request.duration * settings.modal_video_cost_per_second_usd * 1.25, 4)
     server = modal_budget.server_for(settings.modal_video_base_url)
     if server:
@@ -458,7 +446,15 @@ async def create_video_quote(request: VideoRequest):
     if not settings.novita_api_key:
         raise HTTPException(409, "Novita не е конфигуриран. Добави нов ключ в локалния .env файл.")
     if request.duration > settings.novita_video_max_seconds:
-        raise HTTPException(400, "Продължителността надвишава зададения лимит.")
+        raise HTTPException(400, f"Продължителността надвишава лимита от {settings.novita_video_max_seconds} сек.")
+    video_model = novita_catalog.video_model(request.video_model or settings.novita_video_model)
+    if request.video_model and request.video_model != video_model["id"]:
+        raise HTTPException(400, f"Видео моделът „{request.video_model}“ не се поддържа. Избери от списъка.")
+    if not video_model["min_seconds"] <= request.duration <= video_model["max_seconds"]:
+        raise HTTPException(400, f"{video_model['name']} прави клипове от {video_model['min_seconds']} до {video_model['max_seconds']} сек.")
+    resolution = request.resolution or ("768P" if "768P" in video_model["resolutions"] else video_model["resolutions"][0])
+    if resolution not in video_model["resolutions"]:
+        raise HTTPException(400, f"{video_model['name']} поддържа само {', '.join(video_model['resolutions'])}.")
     if settings.novita_video_cost_per_second_usd <= 0:
         raise HTTPException(409, "Липсва тарифа за Novita видео. Попълни NOVITA_VIDEO_COST_PER_SECOND_USD в .env.")
     estimate = round(request.duration * settings.novita_video_cost_per_second_usd * 1.25, 4)
@@ -466,8 +462,11 @@ async def create_video_quote(request: VideoRequest):
     if estimate > budget:
         raise HTTPException(402, f"Оценката ${estimate:.4f} надхвърля лимита ${budget:.2f}.")
     # Pin the video model at quote time so a later settings change can't alter a confirmed job.
-    job = jobs.create("video", {**request.model_dump(exclude={"max_cost_usd"}), "_novita_video_model": settings.novita_video_model}, estimate)
-    return {**job.__dict__, "max_cost_usd": budget, "estimate_note": "Тарифата от локалния .env плюс 25% резерв; потвърди преди изпращане."}
+    payload = {**request.model_dump(exclude={"max_cost_usd", "video_model", "resolution"}),
+               "_novita_video_model": video_model["id"], "resolution": resolution, "video_model_name": video_model["name"]}
+    job = jobs.create("video", payload, estimate)
+    return {**job.__dict__, "max_cost_usd": budget,
+            "estimate_note": f"{video_model['name']} · {resolution} · {request.duration} сек. Тарифата за секунда от Resource Manager плюс 25% резерв; потвърди преди изпращане."}
 
 
 @app.post("/api/v1/jobs/song/quote")
@@ -798,7 +797,8 @@ async def get_job(job_id: str):
             if raw_status in {"success", "succeeded", "succeed", "completed", "done"} or raw_status.endswith(("_succeed", "_succeeded")):
                 job = jobs.update(job.id, status="completed", result=result) or job
             elif raw_status in {"failed", "failure", "error", "canceled", "cancelled"} or raw_status.endswith(("_failed", "_failure", "_error", "_canceled", "_cancelled")):
-                job = jobs.update(job.id, status="failed", error="Novita не успя да генерира видеото.") or job
+                reason = str((task.get("error") or {}).get("message") or "").strip() if isinstance(task.get("error"), dict) else ""
+                job = jobs.update(job.id, status="failed", error=f"Novita не успя да генерира видеото{f': {reason}' if reason else '.'}") or job
         except Exception:
             # A transient status poll failure does not change the provider job state.
             pass
@@ -918,6 +918,10 @@ async def confirm_job(job_id: str):
         return jobs.update(job.id, status="running", provider_task_id=str(task_id))
     except HTTPException:
         raise
+    except httpx.HTTPStatusError as exc:
+        message = _novita_error_message(exc) if job.kind == "video" else "ACE-Step заявката не бе успешна. Провери конфигурацията и услугата."
+        jobs.update(job.id, status="failed", error=message)
+        raise HTTPException(502, message) from exc
     except Exception:
         message = ("ACE-Step заявката не бе успешна. Провери конфигурацията и услугата." if job.kind == "song"
                    else "Modal видео заявката не бе успешна. Провери адреса и ключа." if job.payload.get("_video_provider") == "modal"
@@ -925,6 +929,30 @@ async def confirm_job(job_id: str):
         failed = jobs.update(job.id, status="failed", error=message)
         _budget_finish(failed or job)
         raise HTTPException(502, message)
+
+
+def _novita_error_message(exc: httpx.HTTPStatusError) -> str:
+    """Turn Novita's HTTP error into a message that says what actually went wrong."""
+    status = exc.response.status_code
+    try:
+        body = exc.response.json()
+    except ValueError:
+        body = {}
+    error = body.get("error")
+    # MiniMax route: {"type": "error", "error": {"message": ...}}; other routes: {"reason": ...} or {"error": "..."}.
+    reason = str((error.get("message") if isinstance(error, dict) else error) or body.get("reason") or "").strip()
+    details = str((body.get("metadata") or {}).get("details") or "").strip()
+    if status in {401, 403}:
+        return "Novita не прие ключа. Провери го в novita.ai → Key Management."
+    if status == 402:
+        return "Novita: няма достатъчно кредит в акаунта."
+    if status == 422:
+        return "Novita отказа описанието като чувствително съдържание. Промени текста на сцената."
+    if status == 400 and (details or reason):
+        return f"Novita отказа параметрите: {details or reason}"
+    if status == 404 or reason in {"route not found", "FUSION_MODEL_NOT_FOUND"}:
+        return "Novita вече не предлага избрания видео модел през API (404). Избери друг видео модел."
+    return f"Novita върна грешка {status}{f' ({reason})' if reason else ''}."
 
 
 def build_ace_step_payload(request_data: dict, model: str, *, lm_enabled: bool) -> dict:
@@ -1265,6 +1293,15 @@ async def atelier_status():
         return {"base_url": settings.atelier_base_url, **(await atelier.health(settings.atelier_base_url))}
     except atelier.AtelierError as exc:
         return {"base_url": settings.atelier_base_url, "online": False, "error": str(exc)}
+
+
+@app.post("/api/v1/atelier/start")
+async def atelier_start():
+    """Start the local Atelier (hidden) when it is not running; the UI then polls /atelier/status."""
+    try:
+        return await asyncio.to_thread(atelier.start_local, settings.atelier_base_url, settings.atelier_home)
+    except (atelier.AtelierError, OSError) as exc:
+        raise HTTPException(500, f"Atelier не стартира: {exc}") from exc
 
 
 @app.post("/api/v1/atelier/musicvideo")
