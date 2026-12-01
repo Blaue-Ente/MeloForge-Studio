@@ -1,0 +1,322 @@
+{
+  "version": 1,
+  "paths": {
+    "ace_step_dir": "{tools}/ACE-Step-1.5",
+    "seedvc_dir": "{tools}/Seed-VC"
+  },
+  "categories": [
+    {
+      "id": "system",
+      "label": "Основни програми",
+      "pick": "all",
+      "items": [
+        {
+          "id": "git",
+          "name": "Git",
+          "score": 10,
+          "size_gb": 0.3,
+          "check": {
+            "command": "git"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Git.Git",
+            "url": "https://git-scm.com"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "за сваляне на Seed-VC"
+        },
+        {
+          "id": "ffmpeg",
+          "name": "FFmpeg",
+          "score": 10,
+          "size_gb": 0.2,
+          "check": {
+            "command": "ffmpeg"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Gyan.FFmpeg",
+            "url": "https://ffmpeg.org"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "мастеринг, експорти и клипове"
+        },
+        {
+          "id": "ollama",
+          "name": "Ollama",
+          "score": 10,
+          "size_gb": 1.0,
+          "check": {
+            "command": "ollama"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Ollama.Ollama",
+            "url": "https://ollama.com/download"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "безплатен локален модел за текстове на песни"
+        },
+        {
+          "id": "uv",
+          "name": "uv (Python мениджър)",
+          "score": 5,
+          "size_gb": 0.1,
+          "check": {
+            "command": "uv"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "astral-sh.uv",
+            "url": "https://docs.astral.sh/uv/"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ],
+            "nvidia": true,
+            "vram_gb": 4
+          },
+          "why": "сваля Python 3.10 за Seed-VC сам"
+        }
+      ]
+    },
+    {
+      "id": "llm",
+      "label": "Езиков модел (текстове)",
+      "pick": "best",
+      "fallback": "Компютърът е твърде слаб за локален модел; текстовете минават през облачен доставчик.",
+      "items": [
+        {
+          "id": "qwen3-14b",
+          "name": "Qwen3 14B (Ollama)",
+          "score": 40,
+          "size_gb": 9.3,
+          "requires": {
+            "vram_gb": 12,
+            "ram_gb": 16
+          },
+          "check": {
+            "ollama": "qwen3:14b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:14b"
+          },
+          "env": {
+            "LOCAL_LLM_ENABLED": "true",
+            "LOCAL_LLM_MODEL": "qwen3:14b",
+            "LOCAL_LLM_BASE_URL": "http://127.0.0.1:11434/v1"
+          },
+          "why": "най-добри рими и структура, изцяло на видеокартата"
+        },
+        {
+          "id": "qwen3-8b",
+          "name": "Qwen3 8B (Ollama)",
+          "score": 30,
+          "size_gb": 5.2,
+          "requires": {
+            "vram_gb": 8,
+            "ram_gb": 16
+          },
+          "check": {
+            "ollama": "qwen3:8b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:8b"
+          },
+          "env": {
+            "LOCAL_LLM_ENABLED": "true",
+            "LOCAL_LLM_MODEL": "qwen3:8b",
+            "LOCAL_LLM_BASE_URL": "http://127.0.0.1:11434/v1"
+          },
+          "why": "добър баланс за 8 GB видеопамет"
+        },
+        {
+          "id": "qwen3-4b",
+          "name": "Qwen3 4B (Ollama)",
+          "score": 20,
+          "size_gb": 2.5,
+          "requires": {
+            "vram_gb": 3,
+            "ram_gb": 8
+          },
+          "check": {
+            "ollama": "qwen3:4b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:4b"
+          },
+          "env": {
+            "LOCAL_LLM_ENABLED": "true",
+            "LOCAL_LLM_MODEL": "qwen3:4b",
+            "LOCAL_LLM_BASE_URL": "http://127.0.0.1:11434/v1"
+          },
+          "why": "събира се в 4 GB видеопамет; Ollama я освобождава преди музиката"
+        },
+        {
+          "id": "qwen3-1.7b",
+          "name": "Qwen3 1.7B (Ollama, CPU)",
+          "score": 10,
+          "size_gb": 1.4,
+          "requires": {
+            "ram_gb": 8
+          },
+          "check": {
+            "ollama": "qwen3:1.7b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:1.7b"
+          },
+          "env": {
+            "LOCAL_LLM_ENABLED": "true",
+            "LOCAL_LLM_MODEL": "qwen3:1.7b",
+            "LOCAL_LLM_BASE_URL": "http://127.0.0.1:11434/v1"
+          },
+          "why": "без видеокарта; за чернови"
+        }
+      ]
+    },
+    {
+      "id": "music",
+      "label": "Музика",
+      "pick": "best",
+      "fallback": "Без NVIDIA видеокарта с 4 GB+ песните се правят на частен облачен ACE-Step endpoint.",
+      "items": [
+        {
+          "id": "ace-step-full",
+          "name": "ACE-Step 1.5 (с 5Hz LM)",
+          "score": 30,
+          "size_gb": 10.0,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 8,
+            "ram_gb": 16,
+            "platforms": [
+              "win32"
+            ]
+          },
+          "check": {
+            "path": "{ace_step_dir}/acestep/api_server.py"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://files.acemusic.ai/acemusic/win/ACE-Step-1.5.7z",
+                "dest": "{ace_step_dir}/acestep/api_server.py",
+                "extract_to": "{tools}"
+              }
+            ],
+            "write": [
+              {
+                "path": "{ace_step_dir}/start_meloforge.bat",
+                "text": "@echo off\r\nrem ACE-Step API for MeloForge, with the 5Hz LM (8 GB+ GPU).\r\ncd /d \"%~dp0\"\r\nset ACESTEP_INIT_LLM=true\r\npython_embeded\\python.exe acestep\\api_server.py --host 127.0.0.1 --port 8001\r\n"
+              }
+            ]
+          },
+          "env": {
+            "ACE_STEP_ENABLED": "true",
+            "ACE_STEP_BASE_URL": "http://127.0.0.1:8001",
+            "ACE_STEP_LM_ENABLED": "true"
+          },
+          "why": "пълно качество: езиковият модел планира структурата на песента"
+        },
+        {
+          "id": "ace-step-lowvram",
+          "name": "ACE-Step 1.5 (малко видеопамет)",
+          "score": 20,
+          "size_gb": 10.0,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 4,
+            "ram_gb": 12,
+            "platforms": [
+              "win32"
+            ]
+          },
+          "check": {
+            "path": "{ace_step_dir}/acestep/api_server.py"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://files.acemusic.ai/acemusic/win/ACE-Step-1.5.7z",
+                "dest": "{ace_step_dir}/acestep/api_server.py",
+                "extract_to": "{tools}"
+              }
+            ],
+            "write": [
+              {
+                "path": "{ace_step_dir}/start_meloforge.bat",
+                "text": "@echo off\r\nrem ACE-Step API for MeloForge on a small GPU: no 5Hz LM, models offloaded to RAM between stages.\r\ncd /d \"%~dp0\"\r\nset ACESTEP_INIT_LLM=false\r\nset ACESTEP_OFFLOAD_TO_CPU=true\r\nset ACESTEP_OFFLOAD_DIT_TO_CPU=true\r\npython_embeded\\python.exe acestep\\api_server.py --host 127.0.0.1 --port 8001\r\n"
+              }
+            ]
+          },
+          "env": {
+            "ACE_STEP_ENABLED": "true",
+            "ACE_STEP_BASE_URL": "http://127.0.0.1:8001",
+            "ACE_STEP_LM_ENABLED": "false"
+          },
+          "why": "работи на 4 GB видеопамет без езиковия модел, с разтоварване в RAM"
+        }
+      ]
+    },
+    {
+      "id": "vocals",
+      "label": "Глас за пеене",
+      "pick": "best",
+      "fallback": "Без NVIDIA видеокарта пеенето със собствен глас е изключено.",
+      "items": [
+        {
+          "id": "seed-vc",
+          "name": "Seed-VC + Demucs",
+          "score": 20,
+          "size_gb": 6.0,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 4,
+            "ram_gb": 12,
+            "platforms": [
+              "win32"
+            ]
+          },
+          "check": {
+            "path": "{seedvc_dir}/.venv/Scripts/python.exe"
+          },
+          "install": {
+            "kind": "git",
+            "url": "https://github.com/Plachtaa/seed-vc",
+            "dest": "{seedvc_dir}",
+            "setup": [
+              "uv venv --python 3.10 .venv",
+              "uv pip install --python .venv\\Scripts\\python.exe torch==2.4.0 torchaudio==2.4.0 --index-url https://download.pytorch.org/whl/cu121",
+              "uv pip install --python .venv\\Scripts\\python.exe -r requirements.txt demucs faster-whisper"
+            ]
+          },
+          "env": {
+            "MELOFORGE_SEEDVC_DIR": "{seedvc_dir}"
+          },
+          "why": "песента се изпява с твой глас (локално, GPL-3.0, лична употреба)"
+        }
+      ]
+    }
+  ]
+}

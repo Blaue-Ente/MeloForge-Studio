@@ -3,6 +3,7 @@
 Runs the same FastAPI app in-process (no server needed) and prints JSON, so an
 agent can create a song end to end:
 
+    python -m app.cli onboard --dry-run          (hardware check + best local tools)
     python -m app.cli readiness
     python -m app.cli lyrics --prompt "..." --language bg --duration 120
     python -m app.cli song --prompt "..." --lyrics-file song.txt --duration 120 --yes --out ./out
@@ -289,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="meloforge", description="MeloForge song generation CLI (JSON output)")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("onboard", help="Check this machine and install the best local tools (--dry-run, --yes, --json)")
     sub.add_parser("readiness", help="Check the ACE-Step engine").set_defaults(func=cmd_readiness)
 
     jobs_cmd = sub.add_parser("jobs", help="List recent jobs")
@@ -390,6 +392,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     _use_desktop_profile()
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["onboard"]:  # first-run setup; stdlib only, so it has its own flags
+        from app.onboarding import main as onboard
+
+        return onboard(raw[1:])
     args = build_parser().parse_args(argv)
     return args.func(args)
 

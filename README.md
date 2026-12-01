@@ -60,6 +60,16 @@ API: http://localhost:8000/docs
 
 Инсталаторът ще бъде в `release\MeloForge-Studio-Setup.exe`. Не включва модели, API ключове или потребителски файлове.
 
+## Първа настройка на нова машина
+
+При първо пускане desktop приложението отваря прозорец „първоначална настройка“ (а `scripts/dev-server.cmd` я пуска в конзолата). Тя проверява процесор, RAM, видеокарта и свободно място, избира от `backend/app/local-tools.json` най-подходящите локални инструменти (модел за Ollama според видеопаметта, ACE-Step 1.5 с или без 5Hz LM, Seed-VC за пеене), показва плана с размерите и инсталира само след „да“. Настройките се записват в `config.env`, а резултатът в `data/onboarding.json`. Отново по всяко време:
+
+```powershell
+cd backend
+.venv\Scripts\python -m app.cli onboard --dry-run
+.venv\Scripts\python -m app.cli onboard
+```
+
 ## Локален модел
 
 Инсталирай Ollama, след това:
