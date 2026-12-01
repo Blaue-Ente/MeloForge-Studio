@@ -1,7 +1,7 @@
 """Windows desktop entry point: serves the bundled React UI from the local FastAPI process."""
 
-import os
 import logging
+import os
 import shutil
 import sys
 import threading
@@ -42,6 +42,43 @@ else:
     os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / "backend"))
 
+def _attach_console() -> None:
+    """The desktop build has no console; give the setup window one it can print to and read from."""
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        import ctypes
+
+        ctypes.windll.kernel32.AllocConsole()
+        sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stderr = sys.stdout
+        sys.stdin = open("CONIN$", encoding="utf-8")  # noqa: SIM115
+
+
+if "--onboard" in sys.argv:
+    _attach_console()
+    from app.onboarding import main as onboard  # noqa: E402
+
+    code = onboard([a for a in sys.argv[1:] if a != "--onboard"])
+    if getattr(sys, "frozen", False):
+        try:
+            input("\nНатисни Enter, за да затвориш прозореца.")
+        except EOFError:
+            pass
+    raise SystemExit(code)
+
+
+def _first_run_setup() -> None:
+    """First start on this machine: open the setup in its own window, the studio starts meanwhile."""
+    home = Path(os.environ.get("MELOFORGE_HOME", Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MeloForge Studio"))
+    data = Path(os.environ.get("MELOFORGE_DATA_DIR", home / "data"))
+    if (data / "onboarding.json").exists() or os.environ.get("MELOFORGE_SKIP_ONBOARDING"):
+        return
+    import subprocess
+
+    cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())])
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    subprocess.Popen([*cmd, "--onboard", "--first-run"], creationflags=flags)
+
+
 logging.getLogger("meloforge.launcher").info("Loading MeloForge Studio from %s", ROOT)
 try:
     from app.main import app  # noqa: E402
@@ -66,6 +103,10 @@ def open_studio() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        _first_run_setup()
+    except Exception:  # noqa: BLE001 - setup is optional; the studio must still start
+        logging.getLogger("meloforge.launcher").exception("First-run setup could not start")
     logging.getLogger("meloforge.launcher").info("Starting local API on 127.0.0.1:8000")
     threading.Timer(1.2, open_studio).start()
     try:
