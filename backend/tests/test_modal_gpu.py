@@ -133,6 +133,29 @@ def test_modal_video_quote_confirm_poll_and_download(monkeypatch, tmp_path):
     assert done["result"]["video_urls"] == [f"/api/v1/jobs/{quote['id']}/video"]
 
 
+def test_modal_video_download_is_retried_before_failing(monkeypatch, tmp_path):
+    _modal_video(monkeypatch, tmp_path)
+    tries = []
+
+    async def status(_config, _job_id):
+        return {"status": "completed", "video_url": "/v1/video/files/j.mp4"}
+
+    def download(_config, _url, target):
+        tries.append(1)
+        if len(tries) < 3:
+            raise httpx.HTTPStatusError("404", request=httpx.Request("GET", MODAL_LTX), response=httpx.Response(404))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"mp4")
+        return target
+
+    monkeypatch.setattr(modal_video, "status", status)
+    monkeypatch.setattr(modal_video, "download", download)
+    job = jobs.create("video", {"prompt": "x", "_video_provider": "modal", "_submitted_ts": time.time()}, 0.1)
+    jobs.update(job.id, status="running", provider_task_id="j")
+    states = [asyncio.run(main.get_job(job.id))["status"] for _ in range(3)]
+    assert states == ["running", "running", "completed"]
+
+
 def test_modal_video_gives_up_when_no_gpu_is_free(monkeypatch, tmp_path):
     _modal_video(monkeypatch, tmp_path)
     monkeypatch.setattr(main.settings, "modal_video_queue_timeout_seconds", 300)

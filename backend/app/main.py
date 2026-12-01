@@ -730,7 +730,12 @@ async def _poll_modal_video(job):
         target = modal_video_file(job.id)
         try:
             await asyncio.to_thread(modal_video.download, config, state["video_url"], target)
-        except Exception:
+        except Exception as exc:
+            # The file can lag a few seconds behind "completed" on Modal's volume: retry on the next polls.
+            attempts = int(job.payload.get("_download_attempts") or 0) + 1
+            logger.warning("Modal video download %s attempt %s failed: %s", job.id, attempts, type(exc).__name__)
+            if attempts < 6:
+                return jobs.update(job.id, payload={**job.payload, "_download_attempts": attempts}) or job
             return jobs.update(job.id, status="failed", error="Видеото е готово в Modal, но не се изтегли.") or job
         result = {"video_urls": [f"/api/v1/jobs/{job.id}/video"], "video_file": str(target),
                   "generation_seconds": state.get("generation_seconds")}
