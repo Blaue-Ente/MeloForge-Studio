@@ -106,6 +106,17 @@ def start_local(base_url: str, configured_home: str = "") -> dict:
     return {"started": True, "running": False, "home": str(home)}
 
 
+async def video_models(base_url: str) -> list[dict]:
+    """Image-to-video models Atelier can use for a clip right now (its keys, its prices)."""
+    body = await _call("GET", _base(base_url) + "/api/musicvideo/video-models")
+    return list(body.get("models") or [])
+
+
+def clip_url(base_url: str, project: str) -> str:
+    """Link that opens one clip in Atelier's web UI."""
+    return f"{_base(base_url)}/#clip={quote(project, safe='')}"
+
+
 async def create_music_video(base_url: str, payload: dict) -> dict:
     return await _call("POST", _base(base_url) + "/api/musicvideo", json=payload, timeout=120)
 

@@ -1,7 +1,14 @@
 """Starting the local Atelier from MeloForge (launcher at startup, "Start Atelier" button)."""
 
 import socket
+from uuid import uuid4
 
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app import main
+from app.schemas import AtelierVideoRequest
 from app.services import atelier
 
 
@@ -54,3 +61,43 @@ def test_start_runs_atelier_serve_from_its_venv_on_the_configured_port(monkeypat
     assert seen["cwd"] == home
     assert seen["argv"][1:] == ["-m", "app", "serve", "--host", "127.0.0.1", "--port", str(port), "--no-browser"]
     assert (home / "data" / "atelier-server.log").exists()
+
+
+# ---------------------------------------------------------------- video page: models, any provider, open in Atelier
+
+@pytest.fixture
+def client():
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+def test_video_models_are_passed_through_from_atelier(client, monkeypatch):
+    async def fake_call(method, url, **kw):
+        assert method == "GET" and url.endswith("/api/musicvideo/video-models")
+        return {"models": [{"provider": "modal-ltx", "model": "ltx-2.5-distilled-fp8", "default": False}]}
+
+    monkeypatch.setattr(atelier, "_call", fake_call)
+    assert client.get("/api/v1/atelier/video-models").json()["models"][0]["provider"] == "modal-ltx"
+
+
+def test_video_models_say_when_atelier_is_down(client, monkeypatch):
+    async def down(*a, **k):
+        raise atelier.AtelierError("offline", 503)
+
+    monkeypatch.setattr(atelier, "_call", down)
+    reply = client.get("/api/v1/atelier/video-models")
+    assert reply.status_code == 503 and reply.json()["detail"] == "Atelier не работи."
+
+
+def test_open_in_atelier_opens_the_clip_link(client, monkeypatch):
+    opened = []
+    monkeypatch.setattr(main.webbrowser, "open", opened.append)
+    reply = client.post("/api/v1/atelier/musicvideo/lyrics-test-d/open").json()
+    assert reply["url"].endswith("/#clip=lyrics-test-d") and opened == [reply["url"]]
+
+
+def test_clip_request_accepts_modal_ltx():
+    request = AtelierVideoRequest(song_job_id=uuid4(), video_provider="modal-ltx", video_model="ltx-2.5-distilled-fp8")
+    assert request.video_provider == "modal-ltx"
+    with pytest.raises(ValidationError):
+        AtelierVideoRequest(song_job_id=uuid4(), video_provider="../etc")

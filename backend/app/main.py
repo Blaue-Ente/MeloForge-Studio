@@ -4,6 +4,7 @@ import logging
 import shutil
 import sys
 import time
+import webbrowser
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -1340,6 +1341,28 @@ async def atelier_start():
         return await asyncio.to_thread(atelier.start_local, settings.atelier_base_url, settings.atelier_home)
     except (atelier.AtelierError, OSError) as exc:
         raise HTTPException(500, f"Atelier не стартира: {exc}") from exc
+
+
+@app.get("/api/v1/atelier/video-models")
+async def atelier_video_models():
+    """The AI video models an Atelier clip can use (Atelier's keys and prices)."""
+    try:
+        return {"models": await atelier.video_models(settings.atelier_base_url)}
+    except atelier.AtelierError as exc:
+        if exc.status == 503:
+            raise HTTPException(503, "Atelier не работи.") from exc
+        raise _atelier_error(exc) from exc
+
+
+@app.post("/api/v1/atelier/musicvideo/{project}/open")
+async def atelier_open_clip(project: str):
+    """Open the clip in Atelier's web UI; edits happen there."""
+    try:
+        url = atelier.clip_url(settings.atelier_base_url, project)
+    except atelier.AtelierError as exc:
+        raise _atelier_error(exc) from exc
+    await asyncio.to_thread(webbrowser.open, url)
+    return {"url": url}
 
 
 @app.post("/api/v1/atelier/musicvideo")

@@ -124,8 +124,9 @@ class AtelierVideoRequest(BaseModel):
     local_only: bool = False
     budget_usd: float = Field(default=1.05, ge=0, le=20)
     notes: str = Field(default="", max_length=1000)
-    # Which host renders the moving shots (None = Atelier's default, fal). The other host is the automatic backup.
-    video_provider: Literal["fal", "novita"] | None = None
+    # Which Atelier provider renders the moving shots (None = Atelier's default, fal), e.g. fal, novita, modal-ltx.
+    # The list comes from Atelier (/api/v1/atelier/video-models); fal <-> novita back each other up, Modal has no backup.
+    video_provider: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,40}$")
     video_model: str | None = Field(default=None, max_length=120)
 
 
