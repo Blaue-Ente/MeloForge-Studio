@@ -116,6 +116,34 @@ def _tint(colour: str) -> str:
     return f"colorchannelmixer=rr={r / 255:.3f}:rg=0:rb=0:gr=0:gg={g / 255:.3f}:gb=0:br=0:bg=0:bb={b / 255:.3f}"
 
 
+def _text_file(workdir: Path, name: str, text: str) -> str:
+    """Text goes to FFmpeg through a UTF-8 file, never inline (quotes, colons, Cyrillic)."""
+    path = workdir / name
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return _ff_path(path)
+
+
+def lyric_chains(*, workdir: Path, width: int, height: int, timeline: list[tuple[float, float, str]],
+                 last: str) -> tuple[list[str], str]:
+    """``drawtext`` steps for the lyric lines at the bottom, each fading in and out over its own time.
+    Starts from the stream labelled ``last``; returns the steps and the label of the result."""
+    portrait = height > width
+    regular = _ff_path(_font("regular"))
+    lyric_size = int(width * (0.05 if portrait else 0.032))
+    lyric_y = int(height * (0.80 if portrait else 0.84))
+    chains = []
+    for index, (start, end, line) in enumerate(timeline):
+        fade = "0.12"
+        alpha = f"if(lt(t,{start}+{fade}),(t-{start})/{fade},if(gt(t,{end}-{fade}),({end}-t)/{fade},1))"
+        chains.append(
+            f"[{last}]drawtext=fontfile='{regular}':textfile='{_text_file(workdir, f'l{index:03d}.txt', line)}':fontsize={lyric_size}"
+            f":fontcolor=white:box=1:boxcolor=black@0.35:boxborderw={lyric_size // 3}:x=(w-text_w)/2:y={lyric_y}"
+            f":enable='between(t,{start},{end})':alpha='{alpha}'[l{index}]"
+        )
+        last = f"l{index}"
+    return chains, last
+
+
 def build_filter_script(*, workdir: Path, width: int, height: int, duration: float, style: str, palette: str,
                         title: str, subtitle: str, timeline: list[tuple[float, float, str]]) -> str:
     colours = PALETTES[palette]
@@ -126,9 +154,7 @@ def build_filter_script(*, workdir: Path, width: int, height: int, duration: flo
     viz_x = (width - vw) // 2
 
     def text_file(name: str, text: str) -> str:
-        path = workdir / name
-        path.write_text(text, encoding="utf-8", newline="\n")
-        return _ff_path(path)
+        return _text_file(workdir, name, text)
 
     title_size = int(width * (0.075 if portrait else 0.05))
     sub_size = int(title_size * 0.42)
@@ -157,17 +183,8 @@ def build_filter_script(*, workdir: Path, width: int, height: int, duration: flo
             f":fontcolor={colours['viz']}:x=(w-text_w)/2:y={title_y + int(title_size * 1.35)}:alpha='min(1,max(0,(t-0.6)/1.5))'[t2]"
         )
         last = "t2"
-    lyric_size = int(width * (0.05 if portrait else 0.032))
-    lyric_y = int(height * (0.80 if portrait else 0.84))
-    for index, (start, end, line) in enumerate(timeline):
-        fade = "0.12"
-        alpha = f"if(lt(t,{start}+{fade}),(t-{start})/{fade},if(gt(t,{end}-{fade}),({end}-t)/{fade},1))"
-        chains.append(
-            f"[{last}]drawtext=fontfile='{regular}':textfile='{text_file(f'l{index:03d}.txt', line)}':fontsize={lyric_size}"
-            f":fontcolor=white:box=1:boxcolor=black@0.35:boxborderw={lyric_size // 3}:x=(w-text_w)/2:y={lyric_y}"
-            f":enable='between(t,{start},{end})':alpha='{alpha}'[l{index}]"
-        )
-        last = f"l{index}"
+    lines, last = lyric_chains(workdir=workdir, width=width, height=height, timeline=timeline, last=last)
+    chains.extend(lines)
     chains.append(f"[{last}]format=yuv420p[vout]")
     return ";\n".join(chains)
 

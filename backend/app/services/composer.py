@@ -11,6 +11,7 @@ import httpx
 
 from app.services import jobs
 from app.services.mastering import probe_duration
+from app.services.visualizer import lyric_chains, lyric_timeline, timed_lyric_timeline
 
 _FORMATS = {"16x9": (1280, 720), "9x16": (720, 1280)}
 _MAX_DOWNLOAD_BYTES = 1_000_000_000
@@ -59,6 +60,54 @@ def lyrics_path(job_id: str) -> Path:
     return jobs.ROOT / "media" / job_id / "lyrics.txt"
 
 
+_FPS = 30
+_RUN_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def crossfade_seconds(scene: float) -> float:
+    """How much of the scene's end is blended into its start: a quarter of it, at most 1 s.
+    Scenes under 2 s are too short to blend without a visible ghost; they loop with a cut."""
+    return 0.0 if scene < 2 else min(1.0, scene / 4)
+
+
+def _picture_seconds(ffmpeg: str, scene: Path) -> float:
+    """Length of the scene's picture. The file can be longer (a sound track that runs on); blending
+    past the last picture would leave the cut in place."""
+    ffprobe = Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)
+    completed = subprocess.run(
+        [str(ffprobe) if ffprobe.is_file() else "ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=duration", "-of", "csv=p=0", str(scene)],
+        check=False, capture_output=True, text=True, timeout=60, creationflags=_RUN_FLAGS,
+    )
+    try:
+        return float(completed.stdout.strip())
+    except ValueError:
+        return probe_duration(scene)
+
+
+def _loop_unit(ffmpeg: str, scene: Path, target: Path) -> bool:
+    """One repeatable piece of the scene: its last X s fade into its first X s, so the piece ends on
+    the frame it starts with and repeating it shows no cut. False when the scene is too short or
+    unreadable; the caller then loops the scene as it is."""
+    try:
+        length = _picture_seconds(ffmpeg, scene)
+    except Exception:
+        return False
+    fade = crossfade_seconds(length)
+    if not fade:
+        return False
+    graph = (f"[0:v]fps={_FPS},settb=AVTB,format=yuv420p,split[tail][head];"
+             f"[tail]trim=start={fade:.3f}:end={length:.3f},setpts=PTS-STARTPTS[body];"
+             f"[head]trim=start=0:end={fade:.3f},setpts=PTS-STARTPTS[start];"
+             f"[body][start]xfade=transition=fade:duration={fade:.3f}:offset={length - 2 * fade:.3f}[unit]")
+    completed = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(scene), "-filter_complex", graph, "-map", "[unit]",
+         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(target)],
+        check=False, capture_output=True, text=True, timeout=600, creationflags=_RUN_FLAGS,
+    )
+    return completed.returncode == 0 and target.is_file()
+
+
 def compose_song_video(
     job_id: str,
     *,
@@ -71,6 +120,8 @@ def compose_song_video(
     ace_step_api_key: str,
     local_audio: Path | None = None,
     local_video: Path | None = None,
+    show_lyrics: bool = False,
+    timing: list[dict] | None = None,
 ) -> dict:
     if local_video is None or not local_video.is_file():
         local_video = None
@@ -98,13 +149,26 @@ def compose_song_video(
             duration_seconds = max(1, round(probe_duration(audio_file), 2))  # type: ignore[assignment]
         except Exception:
             pass
+        unit = temp / "loop-unit.mp4"
+        loop_source = unit if _loop_unit(ffmpeg, video_file, unit) else video_file
+        timeline: list[tuple[float, float, str]] = []
+        if show_lyrics:
+            # Sung times when known; otherwise the lines spread over the song, as in the visualizer.
+            timeline = timed_lyric_timeline(timing, duration_seconds) if timing else []
+            timeline = timeline or lyric_timeline(lyrics, duration_seconds)
         for aspect, (width, height) in _FORMATS.items():
             output = output_path(job_id, aspect)
-            filter_graph = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+            workdir = temp / f"text-{aspect}"
+            workdir.mkdir()
+            chains = [f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1[base]"]
+            lines, last = lyric_chains(workdir=workdir, width=width, height=height, timeline=timeline, last="base")
+            chains += [*lines, f"[{last}]format=yuv420p[vout]"]
+            script = workdir / "graph.txt"
+            script.write_text(";\n".join(chains), encoding="utf-8", newline="\n")
             command = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", str(video_file),
-                "-i", str(audio_file), "-t", str(duration_seconds), "-map", "0:v:0", "-map", "1:a:0",
-                "-vf", filter_graph, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", str(loop_source),
+                "-i", str(audio_file), "-t", str(duration_seconds), "-filter_complex_script", str(script),
+                "-map", "[vout]", "-map", "1:a:0", "-r", str(_FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(output),
             ]
             creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -125,4 +189,5 @@ def compose_song_video(
         "formats": list(_FORMATS.keys()),
         "duration_seconds": duration_seconds,
         "lyrics_available": bool(lyrics.strip()),
+        "lyrics_on_screen": bool(timeline),
     }
