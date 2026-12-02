@@ -77,3 +77,54 @@ def test_harmony_segments_group_by_shift_and_intersect():
     groups = arrangement.harmony_segments([[0.0, 1.0, 60], [1.02, 2.0, 64], [2.5, 3.0, 62]], key, "third")
     assert groups == {4: [(0.0, 1.0)], 3: [(1.02, 2.0), (2.5, 3.0)]}  # C->E major third, E->G and D->F minor thirds
     assert arrangement.intersect([(1.02, 2.0), (2.5, 3.0)], [(1.5, 2.7)]) == [(1.5, 2.0), (2.5, 2.7)]
+
+
+def test_romanise_spells_bulgarian_for_the_aligner():
+    assert arrangement.romanise("Щастие,") == "shtastie"
+    assert arrangement.romanise("ЮЖЕН-вятър!") == "yuzhenvyatar"
+    assert arrangement.romanise("123") == ""
+
+
+def _mask(runs, total):
+    """Voice-activity frames that are on inside the given (start, end) second ranges."""
+    frames = int(total / arrangement.FRAME)
+    return [any(a <= k * arrangement.FRAME < b for a, b in runs) for k in range(frames)]
+
+
+def test_refine_snaps_heard_lines_to_voice_onsets_and_times_every_word():
+    words = _words([("едно две три", 10.3), ("шест седем", 30.2)])
+    timed = arrangement.align_lyrics(LYRICS, words, 60)
+    active = _mask([(10.0, 11.4), (12.0, 14.0), (30.0, 31.0)], 60)
+    refined = arrangement.refine_with_voice(timed, active)
+    first = refined[0]
+    assert first["start"] == 10.0  # whisper said 10.3, the voice starts at 10.0
+    assert [w["text"] for w in first["words"]] == ["едно", "две", "три"]
+    assert all(line["words"] for line in refined if line["start"] is not None)
+    # The first chorus was not heard: it goes on the sung stretch before verse 2, not into the silence.
+    chorus = refined[2]
+    assert chorus["placed"] == "voice" and (chorus["start"], chorus["end"]) == (12.0, 14.0)
+
+
+def test_time_lyrics_keeps_whisper_words_when_the_aligner_is_missing(monkeypatch, tmp_path):
+    # conftest makes run_worker fail, as on a machine without the aligner.
+    monkeypatch.setattr(arrangement, "transcribe_words", lambda *a, **k: _words([("едно две три", 10)]))
+    monkeypatch.setattr(arrangement, "voice_activity", lambda _p: _mask([(10.0, 11.5)], 60))
+    timed = arrangement.time_lyrics(LYRICS, tmp_path / "vocals.wav", 60)
+    assert timed[0]["heard"] and timed[0]["words"]
+
+
+def test_mms_words_replace_whisper_words_only_when_confident(monkeypatch):
+    timed = [{"text": "едно две", "start": 10.0, "end": 11.0, "heard": True, "words": [{"text": "едно", "start": 10.0, "end": 10.5}]},
+             {"text": "три", "start": 12.0, "end": 13.0, "heard": True, "words": [{"text": "три", "start": 12.0, "end": 13.0}]}]
+    seen = {}
+
+    def fake(job, **_k):
+        seen.update(job)
+        return {"segments": [[{"word": 0, "start": 10.1, "end": 10.4, "score": 0.8}, {"word": 1, "start": 10.5, "end": 10.9, "score": 0.7}],
+                             [{"word": 0, "start": 12.3, "end": 12.9, "score": 0.1}]]}
+
+    monkeypatch.setattr(arrangement, "run_worker", fake)
+    out = arrangement.mms_words_in_lines(timed, "vocals.wav")
+    assert seen["segments"][0] == {"start": 9.7, "end": 11.4, "words": ["edno", "dve"]}
+    assert out[0]["aligner"] == "mms" and [w["start"] for w in out[0]["words"]] == [10.1, 10.5]
+    assert "aligner" not in out[1] and out[1]["words"][0]["start"] == 12.0  # unsure: whisper kept

@@ -49,6 +49,18 @@ def _isolated_library(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_worker(monkeypatch):
+    """The arrangement worker runs whisper / the MMS aligner in the Seed-VC venv and may download
+    a model of more than 1 GB. Tests get the same error as a machine without the engine."""
+    from app.services import arrangement
+
+    def refuse(job, **_kwargs):
+        raise arrangement.ArrangementError(f"Test tried to run the real worker ({job.get('cmd')})")
+
+    monkeypatch.setattr(arrangement, "run_worker", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_ollama(monkeypatch):
     """Tests must not depend on (or auto-enable) a locally running Ollama."""
     from app.services import local_llm

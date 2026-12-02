@@ -87,20 +87,24 @@ def build_manifest(job_id: str) -> dict:
 
 
 def ensure_lyric_timing(job_id: str) -> bool:
-    """Whisper on the vocal stem + alignment to the known lyrics (cached as lyric-timing.json)."""
+    """Word times of the known lyrics on the vocal stem (MMS forced alignment, whisper as fallback); cached as lyric-timing.json."""
     from app.services import arrangement
 
     folder = song_dir(job_id)
     target = folder / "lyric-timing.json"
     if target.is_file():
-        return True
+        try:  # timing from before word times / voice sync is redone once
+            current = json.loads(target.read_text(encoding="utf-8"))
+            if not current or "words" in current[0]:
+                return True
+        except (OSError, ValueError):
+            pass
     job = jobs.get(job_id)
     lyrics = ((job.result or {}).get("lyrics") or job.payload.get("lyrics") or "").strip() if job else ""
     if not lyrics or lyrics == "[Instrumental]" or not (folder / "vocals.wav").is_file():
         return False
-    words = arrangement.transcribe_words(folder / "vocals.wav", language=job.payload.get("language") or "bg",
-                                         cache=folder / "whisper-words.json")
-    timed = arrangement.align_lyrics(lyrics, words, probe_duration(folder / "master.wav"))
+    timed = arrangement.time_lyrics(lyrics, folder / "vocals.wav", probe_duration(folder / "master.wav"),
+                                    language=job.payload.get("language") or "bg", cache=folder / "whisper-words-v2.json")
     target.write_text(json.dumps(arrangement.lyric_timing(timed), ensure_ascii=False, indent=2), encoding="utf-8")
     return True
 

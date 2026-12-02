@@ -38,11 +38,12 @@ def _song(tmp_path, *, stems=False):
 def test_package_manifest_follows_contract(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
     song = _song(tmp_path, stems=True)
-    (tmp_path / "songs" / song.id / "lyric-timing.json").write_text('[{"start": 1.0, "end": 2.0, "text": "ред", "heard": true}]', encoding="utf-8")
+    timing = [{"start": 1.0, "end": 2.0, "text": "ред", "heard": True, "words": [{"text": "ред", "start": 1.0, "end": 2.0}]}]
+    (tmp_path / "songs" / song.id / "lyric-timing.json").write_text(json.dumps(timing, ensure_ascii=False), encoding="utf-8")
     out = song_package.export_package(song.id)
     manifest = json.loads((tmp_path / "songs" / song.id / "package" / "song.json").read_text(encoding="utf-8"))
     assert manifest == out["manifest"]
-    assert manifest["lyric_timing"] == [{"start": 1.0, "end": 2.0, "text": "ред", "heard": True}]
+    assert manifest["lyric_timing"] == timing
     assert manifest["schema"] == "meloforge.song/1" and manifest["bpm"] == 96 and manifest["keyscale"] == "D minor"
     assert manifest["prompt"] == "tavern folk" and abs(manifest["duration"] - 6.0) < 0.1
     assert manifest["files"] == {"master": "master.wav", "mp3": "master.mp3", "vocals": "vocals.wav", "instrumental": "instrumental.wav", "lyrics": "lyrics.txt"}

@@ -71,10 +71,11 @@ def _norm(text: str) -> str:
     return " ".join(_WORD.sub(" ", text.lower()).split())
 
 
-def transcribe_words(vocals: Path, *, language: str = "bg", cache: Path | None = None) -> list[dict]:
+def transcribe_words(vocals: Path, *, language: str = "bg", cache: Path | None = None, lyrics: str = "") -> list[dict]:
     if cache and cache.is_file():
         return json.loads(cache.read_text(encoding="utf-8"))
-    words = run_worker({"cmd": "words", "audio": str(vocals), "language": language})["words"]
+    prompt = " ".join(line["text"] for line in parse_lyrics(lyrics)[1]) if lyrics else ""
+    words = run_worker({"cmd": "words", "audio": str(vocals), "language": language, "lyrics": prompt})["words"]
     if cache:
         cache.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
     return words
@@ -124,14 +125,15 @@ def align_lyrics(lyrics: str, words: list[dict], duration: float) -> list[dict]:
             j = step[1]
             continue
         if step[0] == "match":
-            matches[i - 1] = (step[1], j, step[2])
+            matches[i - 1] = (step[1], j, step[2])  # word range [start, end) and score
             j = step[1]
         i -= 1
     timed: list[dict] = []
     for index, line in enumerate(lines):
         if index in matches:
             start, end, score = matches[index]
-            timed.append({**line, "start": words[start]["start"], "end": words[end - 1]["end"], "heard": True, "score": round(score, 2)})
+            timed.append({**line, "start": words[start]["start"], "end": words[end - 1]["end"], "heard": True, "score": round(score, 2),
+                          "heard_words": words[start:end]})
         else:
             timed.append({**line, "start": None, "end": None, "heard": False, "score": 0.0})
     _interpolate(timed, duration)
@@ -157,6 +159,277 @@ def _interpolate(timed: list[dict], duration: float) -> None:
             timed[k]["start"] = round(left + step * (k - i), 3)
             timed[k]["end"] = round(left + step * (k - i + 1) - min(0.1, step / 4), 3)
         i = j
+
+
+# ------------------------------------------------------------------ sync with the real voice
+
+FRAME = 0.02  # seconds per voice-activity frame
+
+
+def voice_activity(vocals: Path) -> list[bool]:
+    """Per 20 ms frame: is the voice on? Energy on the separated vocal stem, threshold from its own
+    loudness, so quiet and loud songs work alike. Plain Python (the app ships without numpy)."""
+    import array
+    import math
+
+    rate = 8000
+    hop = int(rate * FRAME)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(vocals), "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    samples = array.array("h")
+    samples.frombytes(raw[: len(raw) // 2 * 2])
+    if len(samples) < hop:
+        return []
+    db = []
+    for k in range(0, len(samples) - hop + 1, hop):
+        chunk = samples[k:k + hop]
+        energy = sum(s * s for s in chunk) / hop
+        db.append(10 * math.log10(energy + 1e-3))
+    ranked = sorted(db)
+    pct = lambda p: ranked[min(len(ranked) - 1, int(p / 100 * len(ranked)))]
+    threshold = max(pct(20) + 18, pct(98) - 30)
+    on = [v > threshold for v in db]
+    # Close tiny gaps (consonants, breaths inside a phrase), then drop tiny blips.
+    on = _fill_runs(on, False, 6)
+    return _fill_runs(on, True, 4)
+
+
+def _fill_runs(mask: list[bool], value: bool, max_len: int) -> list[bool]:
+    out = list(mask)
+    n, i = len(out), 0
+    while i < n:
+        if out[i] == value:
+            j = i
+            while j < n and out[j] == value:
+                j += 1
+            if j - i <= max_len and i > 0 and j < n:
+                out[i:j] = [not value] * (j - i)
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def _runs(active: list[bool]) -> list[tuple[float, float]]:
+    runs, start = [], None
+    for k, on in enumerate(active + [False]):
+        if on and start is None:
+            start = k
+        elif not on and start is not None:
+            runs.append((start * FRAME, k * FRAME))
+            start = None
+    return runs
+
+
+def _syllables(text: str) -> int:
+    return max(1, len(re.findall(r"[aeiouyаъоуеиюяѝ]", text.lower())))
+
+
+def refine_with_voice(timed: list[dict], active: list[bool]) -> list[dict]:
+    """Move line edges onto the moments the voice really starts and stops.
+
+    * a heard line starts at the voice onset nearest its first recognised word (whisper is often
+      0.1-0.5 s late or early on singing) and ends where that phrase falls silent;
+    * lines whisper did not catch are laid only over the sung parts between their heard
+      neighbours (not over instrumental gaps), in proportion to their syllables;
+    * every line gets word times: recognised words keep theirs, the rest share the line by syllables.
+    """
+    if not active:
+        return timed
+    runs = _runs(active)
+    starts = [a for a, _ in runs]
+
+    def onset_near(t: float, before: float = 0.6, after: float = 0.4) -> float | None:
+        close = [s for s in starts if t - before <= s <= t + after]
+        return min(close, key=lambda s: abs(s - t)) if close else None
+
+    def offset_after(t: float, limit: float) -> float | None:
+        ends = [b for a, b in runs if a < t + 0.05 <= b + 0.6 and b <= limit]
+        return max(ends) if ends else None
+
+    for line in timed:
+        if line["heard"]:
+            snapped = onset_near(line["start"])
+            if snapped is not None:
+                line["start"] = round(snapped, 3)
+
+    # Unheard stretches: spread over voiced time between the heard neighbours.
+    i = 0
+    while i < len(timed):
+        if timed[i]["heard"]:
+            i += 1
+            continue
+        j = i
+        while j < len(timed) and not timed[j]["heard"]:
+            j += 1
+        left = timed[i - 1]["end"] if i > 0 else 0.0
+        right = timed[j]["start"] if j < len(timed) else len(active) * FRAME
+        voiced = [(max(a, left), min(b, right)) for a, b in runs if b > left and a < right]
+        voiced = [(a, b) for a, b in voiced if b - a > 0.1]
+        total = sum(b - a for a, b in voiced)
+        if total > 0.5 * (j - i):
+            weights = [_syllables(timed[k]["text"]) for k in range(i, j)]
+            budget = [total * w / sum(weights) for w in weights]
+            cursor_run, offset = 0, 0.0
+            for k, need in zip(range(i, j), budget):
+                a, b = voiced[cursor_run]
+                start = a + offset
+                remaining = need
+                while remaining > 1e-6:
+                    a, b = voiced[cursor_run]
+                    room = b - (a + offset)
+                    if remaining < room or cursor_run == len(voiced) - 1:
+                        offset += min(remaining, room)
+                        remaining = 0
+                    else:
+                        remaining -= room
+                        cursor_run += 1
+                        offset = 0.0
+                a, _ = voiced[cursor_run]
+                timed[k]["start"], timed[k]["end"] = round(start, 3), round(a + offset, 3)
+                timed[k]["placed"] = "voice"
+        i = j
+
+    for idx, line in enumerate(timed):
+        limit = timed[idx + 1]["start"] if idx + 1 < len(timed) and timed[idx + 1]["start"] is not None else len(active) * FRAME
+        end = offset_after(line["end"], limit)
+        if end is not None and end > line["start"]:
+            line["end"] = round(min(end, limit), 3)
+        line["words"] = _word_times(line)
+    return timed
+
+
+def _word_times(line: dict) -> list[dict]:
+    """Times for every written word of the line: recognised words matched in order, the rest
+    filled in between by syllables."""
+    written = [w for w in line["text"].split() if _norm(w)]
+    if not written or line.get("start") is None:
+        return []
+    heard = line.get("heard_words") or []
+    times: list[tuple[float, float] | None] = [None] * len(written)
+    h = 0
+    for k, word in enumerate(written):
+        for look in range(h, min(h + 3, len(heard))):
+            if difflib.SequenceMatcher(None, _norm(word), _norm(heard[look]["word"])).ratio() >= 0.6:
+                times[k] = (heard[look]["start"], heard[look]["end"])
+                h = look + 1
+                break
+    anchors = [(-1, line["start"])] + [(k, t[0]) for k, t in enumerate(times) if t] + [(len(written), line["end"])]
+    for (ka, ta), (kb, tb) in zip(anchors, anchors[1:]):
+        gap = list(range(ka + 1, kb))
+        if not gap:
+            continue
+        span_start = times[ka][1] if ka >= 0 and times[ka] else ta
+        weights = [_syllables(written[k]) for k in gap]
+        step = max(0.0, tb - span_start) / sum(weights)
+        cursor = span_start
+        for k, w in zip(gap, weights):
+            times[k] = (cursor, cursor + step * w)
+            cursor += step * w
+    return [{"text": word, "start": round(a, 3), "end": round(b, 3)} for word, (a, b) in zip(written, times)]
+
+
+# ------------------------------------------------------------------ forced alignment (MMS)
+
+_CYRILLIC = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i", "й": "y",
+    "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sht", "ъ": "a", "ь": "y", "ю": "yu", "я": "ya",
+    "ѝ": "i", "ё": "yo", "ы": "y", "э": "e", "є": "ye", "і": "i", "ї": "yi",
+}
+
+
+def romanise(word: str) -> str:
+    """The MMS aligner knows only a-z, ' and -: Bulgarian is spelled out the way it is pronounced."""
+    out = []
+    for ch in word.lower():
+        if ch in _CYRILLIC:
+            out.append(_CYRILLIC[ch])
+        elif "a" <= ch <= "z" or ch == "'":
+            out.append(ch)
+    return "".join(out)
+
+
+def forced_align_lyrics(lyrics: str, vocals: Path, duration: float) -> list[dict]:
+    """Every written word placed where it is sung (MMS forced alignment on the vocal stem).
+
+    Raises ArrangementError when the aligner is not available, so callers can fall back to whisper."""
+    _, lines = parse_lyrics(lyrics)
+    written = [[w for w in line["text"].split()] for line in lines]
+    result = run_worker({"cmd": "align", "audio": str(vocals), "lines": [[romanise(w) for w in ws] for ws in written]},
+                        timeout=5400)
+    placed: dict[tuple[int, int], dict] = {(w["line"], w["word"]): w for w in result["words"]}
+    timed = []
+    for li, line in enumerate(lines):
+        words = []
+        for wi, text in enumerate(written[li]):
+            hit = placed.get((li, wi))
+            if hit:
+                words.append({"text": text, "start": hit["start"], "end": hit["end"], "score": hit["score"]})
+        # Words with no letters (numbers, dashes) borrow the time of their neighbours.
+        if not words:
+            timed.append({**line, "start": None, "end": None, "heard": False, "score": 0.0, "words": []})
+            continue
+        score = sum(w["score"] for w in words) / len(words)
+        timed.append({**line, "start": words[0]["start"], "end": words[-1]["end"], "heard": score >= 0.2,
+                      "score": round(score, 2), "words": words, "aligner": "mms"})
+    _interpolate(timed, duration)
+    for line in timed:
+        if not line["words"] and line["start"] is not None:
+            line["words"] = _word_times(line)
+    return timed
+
+
+MMS_MIN_SCORE = 0.3  # mean aligner confidence a line needs before its word times replace whisper's
+
+
+def mms_words_in_lines(timed: list[dict], vocals: Path) -> list[dict]:
+    """Word times from the MMS aligner, run only inside the window of each timed line.
+
+    Aligning the whole song at once drifts on sung vocals (ad-libs, reverb, lines the model did not
+    sing): measured on three songs it was worse than whisper. Inside a line's own window it cannot
+    drift. Lines where the aligner is unsure keep their whisper / syllable word times."""
+    windows, owners = [], []
+    for index, line in enumerate(timed):
+        if line.get("start") is None or not line.get("heard"):
+            continue
+        before = timed[index - 1]["end"] if index and timed[index - 1].get("end") is not None else 0.0
+        after = timed[index + 1]["start"] if index + 1 < len(timed) and timed[index + 1].get("start") is not None else line["end"] + 1.0
+        start = max(before, line["start"] - 0.3)
+        end = min(max(after, line["end"]), line["end"] + 0.4)
+        windows.append({"start": round(start, 3), "end": round(end, 3), "words": [romanise(w) for w in line["text"].split()]})
+        owners.append(index)
+    if not windows:
+        return timed
+    result = run_worker({"cmd": "align", "audio": str(vocals), "segments": windows}, timeout=5400)
+    for index, placed in zip(owners, result["segments"]):
+        line = timed[index]
+        written = line["text"].split()
+        if not placed or len(placed) < len([w for w in written if romanise(w)]):
+            continue
+        score = sum(w["score"] for w in placed) / len(placed)
+        if score < MMS_MIN_SCORE:
+            continue
+        by_index = {w["word"]: w for w in placed}
+        words, last = [], line["start"]
+        for wi, text in enumerate(written):
+            hit = by_index.get(wi)
+            start, end = (hit["start"], hit["end"]) if hit else (last, last)
+            words.append({"text": text, "start": round(max(start, line["start"]), 3), "end": round(max(end, start), 3)})
+            last = end
+        line["words"], line["aligner"] = words, "mms"
+    return timed
+
+
+def time_lyrics(lyrics: str, vocals: Path, duration: float, *, language: str = "bg", cache: Path | None = None) -> list[dict]:
+    """Whisper words matched to the lyrics and pulled onto the real voice; then, when the aligner
+    is installed, exact word times from MMS inside each line."""
+    words = transcribe_words(vocals, language=language, cache=cache, lyrics=lyrics)
+    timed = refine_with_voice(align_lyrics(lyrics, words, duration), voice_activity(vocals))
+    try:
+        return mms_words_in_lines(timed, vocals)
+    except (ArrangementError, subprocess.SubprocessError, KeyError, ValueError):
+        return timed
 
 
 def section_spans(lyrics: str, timed: list[dict], duration: float) -> list[dict]:
@@ -187,8 +460,9 @@ def section_spans(lyrics: str, timed: list[dict], duration: float) -> list[dict]
 
 
 def lyric_timing(timed: list[dict]) -> list[dict]:
-    """Contract shape for the song package."""
-    return [{"start": line["start"], "end": line["end"], "text": line["text"], "heard": line["heard"]} for line in timed]
+    """Contract shape for the song package (``words`` is optional for older readers)."""
+    return [{"start": line["start"], "end": line["end"], "text": line["text"], "heard": line["heard"],
+             **({"words": line["words"]} if line.get("words") else {})} for line in timed]
 
 
 # ------------------------------------------------------------------ arrangement
