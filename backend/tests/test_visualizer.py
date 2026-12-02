@@ -26,6 +26,16 @@ def test_lyric_timeline_skips_tags_and_stays_inside_song():
     assert visualizer.lyric_timeline("", 100) == []
 
 
+def test_timed_timeline_shows_lines_early_and_holds_until_next():
+    timing = [{"start": 10.0, "end": 12.0, "text": "първи"}, {"start": 12.5, "end": 14.0, "text": "втори"},
+              {"start": 30.0, "end": 32.0, "text": "трети"}, {"start": None, "end": None, "text": "без време"}]
+    timeline = visualizer.timed_lyric_timeline(timing, 40)
+    assert [line for _, _, line in timeline] == ["първи", "втори", "трети"]
+    assert timeline[0] == (9.75, 12.25, "първи")  # early by LEAD, handed over to the next line
+    assert timeline[1] == (12.25, 15.2, "втори")  # instrumental gap: held only HOLD s
+    assert timeline[2][1] == 33.2
+
+
 def test_filter_script_uses_text_files_and_palette(tmp_path):
     script = visualizer.build_filter_script(workdir=tmp_path, width=1280, height=720, duration=30, style="wave",
                                             palette="sunset", title="Заглавие: 'тест'", subtitle="pop",
@@ -51,6 +61,16 @@ def test_render_produces_both_aspects(tmp_path, style):
                                capture_output=True, text=True, check=True)
         assert probe.stdout.strip() == size
     assert not list((tmp_path / "out").glob(".viz-*"))
+
+
+@needs_ffmpeg
+def test_render_uses_sung_timing_when_given(tmp_path):
+    audio = tmp_path / "song.mp3"
+    _tone(audio, seconds=6)
+    result = visualizer.render_visualizer(audio=audio, output_dir=tmp_path / "out", ffmpeg=shutil.which("ffmpeg"),
+                                          lyrics="едно", show_lyrics=True, formats=("16x9",),
+                                          timing=[{"start": 1.0, "end": 3.0, "text": "едно"}])
+    assert result["lyrics_timing"] == "sung"
 
 
 @needs_ffmpeg

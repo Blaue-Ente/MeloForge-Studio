@@ -17,8 +17,12 @@ import json, sys
 def words(job):
     from faster_whisper import WhisperModel
     model = WhisperModel(job.get("model", "small"), device="cpu", compute_type="int8")
+    # The start of the known lyrics as a prompt makes whisper expect these words and this spelling
+    # (fewer misses on sung Bulgarian). Kept short: Cyrillic costs many tokens and the decoder has 448.
+    lyrics = (job.get("lyrics") or "")[:200]
     segments, _ = model.transcribe(job["audio"], language=job.get("language") or None, word_timestamps=True,
-                                   vad_filter=True, beam_size=5, condition_on_previous_text=False)
+                                   vad_filter=True, beam_size=5, condition_on_previous_text=False,
+                                   initial_prompt=lyrics or None)
     out = []
     for seg in segments:
         for w in seg.words or []:
@@ -93,7 +97,81 @@ def mix(job):
     sf.write(job["out"], acc.astype(np.float32), sr, subtype="PCM_24")
     return {"peak": round(peak, 3)}
 
+def align(job):
+    # Forced alignment of the KNOWN lyrics to the vocal stem with Meta's MMS aligner (torchaudio
+    # MMS_FA, ~1.2 GB, downloaded once into the torch cache). Unlike recognition it never guesses
+    # words: it finds where each given word is sung. A "*" between lines soaks up ad-libs and lines
+    # the singer skipped. Words come in romanised (a-z ' -); the caller keeps the original text.
+    import torch, torchaudio
+    bundle = torchaudio.pipelines.MMS_FA
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = bundle.get_model(with_star=True).to(device).eval()
+    dictionary = bundle.get_dict(star="*")
+    wave, sr = torchaudio.load(job["audio"])
+    wave = torchaudio.functional.resample(wave.mean(0, keepdim=True), sr, bundle.sample_rate)
+    chunk = bundle.sample_rate * 30
+    emissions = []
+    with torch.inference_mode():
+        for start in range(0, wave.size(1), chunk):
+            piece = wave[:, start:start + chunk].to(device)
+            if piece.size(1) < 400:
+                break
+            emission, _ = model(piece)
+            emissions.append(emission.cpu())
+    emission = torch.cat(emissions, dim=1)
+    seconds_per_frame = wave.size(1) / emission.size(1) / bundle.sample_rate
+    if job.get("segments"):
+        return {"segments": [_align_window(seg, emission, dictionary, seconds_per_frame) for seg in job["segments"]],
+                "device": device}
+    words, spans_of = [], []
+    for li, line in enumerate(job["lines"]):
+        if li:
+            words.append("*")
+            spans_of.append(None)
+        for wi, word in enumerate(line):
+            if word:
+                words.append(word)
+                spans_of.append((li, wi))
+    tokens = [dictionary[c] for w in words for c in w]
+    targets = torch.tensor([tokens], dtype=torch.int32)
+    labels, scores = torchaudio.functional.forced_align(emission, targets, blank=0)
+    spans = torchaudio.functional.merge_tokens(labels[0], scores[0].exp())
+    out, k = [], 0
+    for word, owner in zip(words, spans_of):
+        n = len(word)
+        mine = spans[k:k + n]
+        k += n
+        if owner is None or not mine:
+            continue
+        score = sum(s.score * (s.end - s.start) for s in mine) / max(1, sum(s.end - s.start for s in mine))
+        out.append({"line": owner[0], "word": owner[1], "start": round(mine[0].start * seconds_per_frame, 3),
+                    "end": round(mine[-1].end * seconds_per_frame, 3), "score": round(float(score), 3)})
+    return {"words": out, "device": device}
+
+def _align_window(seg, emission, dictionary, seconds_per_frame):
+    # One line inside the window where whisper heard it: the aligner can only place its words
+    # there, so one bad line cannot drag the rest of the song with it.
+    import torch, torchaudio
+    first = max(0, int(seg["start"] / seconds_per_frame))
+    last = min(emission.size(1), int(seg["end"] / seconds_per_frame) + 1)
+    words = [w for w in seg["words"] if w]
+    tokens = [dictionary[c] for w in words for c in w]
+    if not tokens or last - first <= len(tokens) + len(words):
+        return []
+    labels, scores = torchaudio.functional.forced_align(emission[:, first:last], torch.tensor([tokens], dtype=torch.int32), blank=0)
+    spans = torchaudio.functional.merge_tokens(labels[0], scores[0].exp())
+    out, k = [], 0
+    for wi, word in enumerate(seg["words"]):
+        if not word:
+            continue
+        mine = spans[k:k + len(word)]
+        k += len(word)
+        score = sum(s.score * (s.end - s.start) for s in mine) / max(1, sum(s.end - s.start for s in mine))
+        out.append({"word": wi, "start": round((first + mine[0].start) * seconds_per_frame, 3),
+                    "end": round((first + mine[-1].end) * seconds_per_frame, 3), "score": round(float(score), 3)})
+    return out
+
 job = json.loads(sys.argv[1])
-result = {"words": words, "notes": notes, "mix": mix}[job["cmd"]](job)
+result = {"words": words, "notes": notes, "mix": mix, "align": align}[job["cmd"]](job)
 sys.stdout.write("\n@@RESULT@@" + json.dumps(result, ensure_ascii=False))
 '''

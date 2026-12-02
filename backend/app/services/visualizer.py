@@ -70,6 +70,29 @@ def lyric_timeline(lyrics: str, duration: float) -> list[tuple[float, float, str
     return timeline
 
 
+LEAD = 0.25  # a line appears this much before it is sung, so the eye is there in time
+HOLD = 1.2   # longest a line stays after it is sung when the next one is far away
+
+
+def timed_lyric_timeline(timing: list[dict], duration: float) -> list[tuple[float, float, str]]:
+    """Lines at the times they are sung (``lyric-timing.json`` of the song package).
+
+    A line shows ``LEAD`` s early and stays until the next line takes over, or ``HOLD`` s after its
+    end across an instrumental gap."""
+    lines = [l for l in timing if l.get("start") is not None and l.get("end") is not None and str(l.get("text", "")).strip()]
+    lines.sort(key=lambda l: l["start"])
+    timeline = []
+    for index, line in enumerate(lines):
+        start = max(0.0, line["start"] - LEAD)
+        stop = line["end"] + HOLD
+        if index + 1 < len(lines):
+            stop = min(stop, max(0.0, lines[index + 1]["start"] - LEAD))
+        stop = min(stop, duration)
+        if stop - start >= 0.15:
+            timeline.append((round(start, 2), round(stop, 2), line["text"].strip()))
+    return timeline
+
+
 def _viz_filter(style: str, width: int, height: int, colour: str) -> tuple[str, int, int]:
     if style == "wave":
         h = int(height * 0.32)
@@ -136,7 +159,7 @@ def build_filter_script(*, workdir: Path, width: int, height: int, duration: flo
     lyric_size = int(width * (0.05 if portrait else 0.032))
     lyric_y = int(height * (0.80 if portrait else 0.84))
     for index, (start, end, line) in enumerate(timeline):
-        fade = "0.25"
+        fade = "0.12"
         alpha = f"if(lt(t,{start}+{fade}),(t-{start})/{fade},if(gt(t,{end}-{fade}),({end}-t)/{fade},1))"
         chains.append(
             f"[{last}]drawtext=fontfile='{regular}':textfile='{text_file(f'l{index:03d}.txt', line)}':fontsize={lyric_size}"
@@ -151,13 +174,17 @@ def build_filter_script(*, workdir: Path, width: int, height: int, duration: flo
 def render_visualizer(
     *, audio: Path, output_dir: Path, ffmpeg: str, title: str = "", subtitle: str = "", lyrics: str = "",
     style: str = "spectrum", palette: str = "neon", show_lyrics: bool = False, formats: tuple[str, ...] = ("16x9", "9x16"),
+    timing: list[dict] | None = None,
 ) -> dict:
     if style not in STYLES:
         raise VisualizerError(f"Unknown style {style}")
     if palette not in PALETTES:
         raise VisualizerError(f"Unknown palette {palette}")
     duration = probe_duration(audio)
-    timeline = lyric_timeline(lyrics, duration) if show_lyrics else []
+    timeline = timed_lyric_timeline(timing, duration) if show_lyrics and timing else []
+    synced = bool(timeline)
+    if show_lyrics and not timeline:
+        timeline = lyric_timeline(lyrics, duration)
     output_dir.mkdir(parents=True, exist_ok=True)
     outputs = {}
     for aspect in formats:
@@ -186,4 +213,4 @@ def render_visualizer(
         workdir.rmdir()
         outputs[aspect] = target.name
     return {"formats": list(outputs), "duration_seconds": round(duration, 2), "mode": "visualizer", "style": style,
-            "palette": palette, "lyrics_on_screen": bool(timeline), "lyrics_timing": "approximate" if timeline else None}
+            "palette": palette, "lyrics_on_screen": bool(timeline), "lyrics_timing": ("sung" if synced else "approximate") if timeline else None}

@@ -1095,6 +1095,21 @@ def _run_composition(job_id: str, song_job_id: str, video_job_id: str) -> None:
         jobs.update(job_id, status="failed", error="Неуспешно сглобяване. Провери дали FFmpeg е наличен и файловете са достъпни.")
 
 
+def _sung_timing(song_job_id: str) -> list[dict] | None:
+    """Line times from the vocal stem (stems + forced alignment, cached in the song folder).
+    None when they cannot be made; the visualizer then spreads the lines evenly."""
+    import json
+
+    from app.services.song_package import ensure_lyric_timing, ensure_stems, song_dir
+
+    try:
+        if ensure_stems(song_job_id) and ensure_lyric_timing(song_job_id):
+            return json.loads((song_dir(song_job_id) / "lyric-timing.json").read_text(encoding="utf-8"))
+    except Exception as exc:  # timing is a nicety; the clip still renders without it
+        logger.warning("Lyric timing for %s unavailable (%s)", song_job_id, type(exc).__name__)
+    return None
+
+
 def _run_visualizer(job_id: str, song_job_id: str) -> None:
     try:
         song = jobs.get(song_job_id)
@@ -1112,11 +1127,13 @@ def _run_visualizer(job_id: str, song_job_id: str) -> None:
         title = options.get("title") if options.get("title") is not None else song.payload.get("title", "")
         subtitle = options.get("subtitle") if options.get("subtitle") is not None else " · ".join(
             part for part in [song.payload.get("genre", ""), "MeloForge"] if part)
+        show_lyrics = bool(options.get("show_lyrics"))
+        timing = _sung_timing(song_job_id) if show_lyrics and lyrics.strip() else None
         progress.record(job_id, 0.0, "render")
         result = render_visualizer(
             audio=mastered[0], output_dir=output_path(job_id, "16x9").parent, ffmpeg=ffmpeg, title=title or "",
             subtitle=subtitle or "", lyrics=lyrics, style=options.get("style", "spectrum"),
-            palette=options.get("palette", "neon"), show_lyrics=bool(options.get("show_lyrics")),
+            palette=options.get("palette", "neon"), show_lyrics=show_lyrics, timing=timing,
         )
         if lyrics.strip():
             lyrics_path(job_id).write_text(lyrics.strip() + "\n", encoding="utf-8", newline="\n")
