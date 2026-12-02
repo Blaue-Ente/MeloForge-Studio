@@ -70,12 +70,27 @@ def crossfade_seconds(scene: float) -> float:
     return 0.0 if scene < 2 else min(1.0, scene / 4)
 
 
+def _picture_seconds(ffmpeg: str, scene: Path) -> float:
+    """Length of the scene's picture. The file can be longer (a sound track that runs on); blending
+    past the last picture would leave the cut in place."""
+    ffprobe = Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)
+    completed = subprocess.run(
+        [str(ffprobe) if ffprobe.is_file() else "ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=duration", "-of", "csv=p=0", str(scene)],
+        check=False, capture_output=True, text=True, timeout=60, creationflags=_RUN_FLAGS,
+    )
+    try:
+        return float(completed.stdout.strip())
+    except ValueError:
+        return probe_duration(scene)
+
+
 def _loop_unit(ffmpeg: str, scene: Path, target: Path) -> bool:
     """One repeatable piece of the scene: its last X s fade into its first X s, so the piece ends on
     the frame it starts with and repeating it shows no cut. False when the scene is too short or
     unreadable; the caller then loops the scene as it is."""
     try:
-        length = probe_duration(scene)
+        length = _picture_seconds(ffmpeg, scene)
     except Exception:
         return False
     fade = crossfade_seconds(length)

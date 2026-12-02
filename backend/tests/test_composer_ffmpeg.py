@@ -145,3 +145,16 @@ def test_loop_without_text_draws_none(monkeypatch, tmp_path):
                               timing=[{"start": 1.5, "end": 3.0, "text": "Тест"}])
     assert max(_frame_peaks(ffmpeg, output, crop="iw:ih/3:0:2*ih/3")) < 40
     assert result["lyrics_on_screen"] is False
+
+
+def test_a_scene_with_a_longer_sound_track_still_loops_without_a_jump(monkeypatch, tmp_path):
+    ffmpeg, _ffprobe = _tools()
+    audio, _ = _sources(ffmpeg, tmp_path, song_seconds=9, scene_filter="color=c=black:s=64x64:r=30:d=1")
+    video = tmp_path / "scene-with-sound.mp4"
+    # Picture 4 s, sound 6 s: the file is 6 s long, but only 4 s of it can be blended.
+    subprocess.run([ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=30:d=4,format=yuv420p,geq=lum=T*60:cb=128:cr=128",
+                    "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100:duration=6", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True, capture_output=True)
+    _result, output = _compose(ffmpeg, tmp_path, monkeypatch, audio, video)
+    means = _frame_means(ffmpeg, output)
+    assert max(abs(b - a) for a, b in zip(means, means[1:])) < 40
