@@ -117,7 +117,8 @@ class AtelierVideoRequest(BaseModel):
     """Music video through Atelier. Paid work there always waits for an explicit confirm."""
 
     song_job_id: UUID
-    mode: Literal["stills", "mixed", "video"] = "mixed"
+    # "lyrics": a lyrics clip, 8-12 reused pictures, word-timed lines and slow moves drawn by Vork (local)
+    mode: Literal["stills", "mixed", "video", "lyrics"] = "mixed"
     aspect: Literal["16x9", "9x16"] = "16x9"
     lyrics_on_screen: bool = True
     local_only: bool = False

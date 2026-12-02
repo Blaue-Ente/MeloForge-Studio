@@ -378,7 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     export_cmd.set_defaults(func=cmd_export_song)
     clip_cmd = sub.add_parser("clip", help="Music video through Atelier (estimate first, --confirm to start)")
     clip_cmd.add_argument("song")
-    clip_cmd.add_argument("--mode", choices=["stills", "mixed", "video"], default="mixed")
+    clip_cmd.add_argument("--mode", choices=["stills", "mixed", "video", "lyrics"], default="mixed",
+                          help="lyrics = lyrics clip: few reused pictures, words in time with the song (Vork)")
     clip_cmd.add_argument("--aspect", choices=["16x9", "9x16"], default="16x9")
     clip_cmd.add_argument("--no-lyrics", action="store_true")
     clip_cmd.add_argument("--local-only", action="store_true")
