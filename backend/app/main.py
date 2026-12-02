@@ -1061,7 +1061,7 @@ def _start_finalize(job_id: str) -> None:
     asyncio.get_running_loop().create_task(_finalize_song_job(job_id))
 
 
-def _run_composition(job_id: str, song_job_id: str, video_job_id: str) -> None:
+def _run_composition(job_id: str, song_job_id: str, video_job_id: str, show_lyrics: bool = False) -> None:
     try:
         song = jobs.get(song_job_id)
         video = jobs.get(video_job_id)
@@ -1076,6 +1076,7 @@ def _run_composition(job_id: str, song_job_id: str, video_job_id: str) -> None:
         if not ffmpeg:
             raise ValueError("FFmpeg is not installed.")
         mastered = song_file(song.id, "mp3")
+        sung = lyrics.strip() not in ("", "[Instrumental]")
         result = compose_song_video(
             job_id,
             audio_url=audio_url,
@@ -1087,6 +1088,8 @@ def _run_composition(job_id: str, song_job_id: str, video_job_id: str) -> None:
             ffmpeg=ffmpeg,
             ace_step_base_url=settings.ace_step_base_url,
             ace_step_api_key=settings.ace_step_api_key,
+            show_lyrics=show_lyrics and sung,
+            timing=_sung_timing(song_job_id) if show_lyrics and sung else None,
         )
         result["song_job_id"] = song_job_id
         result["video_job_id"] = video_job_id
@@ -1505,9 +1508,10 @@ async def create_composition(request: ComposeRequest, background_tasks: Backgrou
         raise HTTPException(409, "Източниците нямат готов аудио и видео файл.")
     if not shutil.which("ffmpeg"):
         raise HTTPException(503, "FFmpeg не е инсталиран.")
-    composition = jobs.create("composition", {"song_job_id": song.id, "video_job_id": video.id}, 0)
+    composition = jobs.create("composition", {"song_job_id": song.id, "video_job_id": video.id,
+                                              "show_lyrics": request.show_lyrics}, 0)
     jobs.update(composition.id, status="queued")
-    background_tasks.add_task(_run_composition, composition.id, song.id, video.id)
+    background_tasks.add_task(_run_composition, composition.id, song.id, video.id, request.show_lyrics)
     return jobs.get(composition.id)
 
 

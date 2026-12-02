@@ -47,6 +47,7 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
   // Short AI scene, looped to the song's length.
   const [prompt, setPrompt] = useState("Cinematic night drive through a neon-lit European city, emotional and atmospheric, slow camera movement");
   const [duration, setDuration] = useState(5);
+  const [loopLyrics, setLoopLyrics] = useState(true);
   const engines = useEngines(); const videoChoice = engines.status?.video.choice || ""; const usesModal = videoChoice.startsWith("modal|");
   const videoCatalog = useVideoModels();
   const [videoModelId, setVideoModelId] = useState(""); const [resolution, setResolution] = useState("");
@@ -195,7 +196,7 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
     if (!job || job.status !== "completed" || !song) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/v1/media/compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: song.id, video_job_id: job.id }) });
+      const response = await fetch("/api/v1/media/compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: song.id, video_job_id: job.id, show_lyrics: loopLyrics }) });
       const data = await response.json();
       if (!response.ok) throw new Error(detail(data, "Монтажът не можа да започне."));
       setMediaJob(data); window.localStorage.setItem("meloforge.latestCompositionJob", data.id);
@@ -237,11 +238,12 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
           <label className="checkline"><input type="checkbox" checked={vizLyrics} onChange={(event) => setVizLyrics(event.target.checked)} /> Текст на екрана (приблизителен тайминг)</label></>}
 
         {kind === "loop" && <>
-          <p>Една AI сцена, повторена до края на песента. {usesModal ? "Modal LTX · собствена видеокарта, месечен лимит." : videoCatalog.configured ? "Платено." : "Платено, изисква Novita ключ в Настройки."}</p>
+          <p>Една AI сцена, повторена до края на песента без видим шев: краят ѝ плавно преминава в началото. {usesModal ? "Modal LTX · собствена видеокарта, месечен лимит." : videoCatalog.configured ? "Платено." : "Платено, изисква Novita ключ в Настройки."}</p>
           <label>Опиши сцената<textarea className="video-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={800} /></label>
           <div className="form-grid"><label>Модел{engines.status ? <ModelSelect task={engines.status.video} value={videoChoice} onChange={(id) => void chooseVideoModel(id)} /> : <select disabled><option>Зареждане…</option></select>}</label>
             <label>Дължина на сцената<select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>{(usesModal ? [5, 8, 10] : durationOptions).map((value) => <option key={value} value={value}>{value} секунди</option>)}</select></label>
-            {!usesModal && <label>Резолюция<select value={chosenResolution} onChange={(event) => setResolution(event.target.value)}>{chosenModel.resolutions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>}</div></>}
+            {!usesModal && <label>Резолюция<select value={chosenResolution} onChange={(event) => setResolution(event.target.value)}>{chosenModel.resolutions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>}</div>
+          <label className="checkline"><input type="checkbox" checked={loopLyrics} onChange={(event) => setLoopLyrics(event.target.checked)} /> Текст на екрана (в такт с пеенето)</label></>}
 
         {kind === "atelier" && <>
           <p>Atelier прави сценарий по куплетите и припевите, кадри с постоянни герои, монтаж в ритъма и текст на екрана — за цялата песен. Ако бюджетът не стига за AI видео, част от кадрите стават картинки с движение.</p>
@@ -274,6 +276,6 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
       {videoReady && <div className="job-card assembly-card"><div className="job-head"><b>Сцената в цикъл с песента</b><span className="job-state">Локално · без допълнителна такса</span></div><p>Песен: {song?.payload.title || "—"} · {song?.payload.duration_seconds}s</p>
         {songReady && !mediaJob && <button className="primary-button large" disabled={busy || !ffmpeg?.ok} onClick={() => void composeLoop()}><Layers3 size={17} />Сглоби песен и видео</button>}
         {mediaJob && <><div className="job-head"><span className={`job-state ${mediaJob.status}`}>{ACTIVE.includes(mediaJob.status) ? "Обработва се локално" : mediaJob.status === "completed" ? "Монтажът е готов" : "Монтажът не завърши"}</span></div>
-          {ACTIVE.includes(mediaJob.status) ? <p className="inline-notice">Повтарям сцената до дължината на песента и създавам 16:9 и 9:16 версии.</p> : mediaJob.status === "failed" ? <><p className="inline-notice error-text">{mediaJob.error}</p><button className="primary-button" disabled={busy} onClick={() => void composeLoop()}>Опитай отново</button></> : <div className="assembly-links"><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/16x9`} download>Изтегли 16:9 · 720p</a><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/9x16`} download>Изтегли 9:16 · 720p</a>{mediaJob.result?.lyrics_available && <a className="text-download" href={`/api/v1/media/${mediaJob.id}/lyrics`} download>Изтегли текста · TXT</a>}</div>}</>}</div>}</>}
+          {ACTIVE.includes(mediaJob.status) ? <p className="inline-notice">Повтарям сцената без шев до дължината на песента{loopLyrics ? ", слагам текста в такт" : ""} и създавам 16:9 и 9:16 версии. С текст първият път отнема няколко минути (отделям вокала, за да намеря кога се пее всеки ред).</p> : mediaJob.status === "failed" ? <><p className="inline-notice error-text">{mediaJob.error}</p><button className="primary-button" disabled={busy} onClick={() => void composeLoop()}>Опитай отново</button></> : <div className="assembly-links"><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/16x9`} download>Изтегли 16:9 · 720p</a><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/9x16`} download>Изтегли 9:16 · 720p</a>{mediaJob.result?.lyrics_available && <a className="text-download" href={`/api/v1/media/${mediaJob.id}/lyrics`} download>Изтегли текста · TXT</a>}</div>}</>}</div>}</>}
     </div></section>;
 }

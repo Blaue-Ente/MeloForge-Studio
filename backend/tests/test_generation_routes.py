@@ -1,5 +1,5 @@
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
@@ -169,3 +169,36 @@ def test_composition_rejects_missing_or_incomplete_source_jobs(monkeypatch, tmp_
             main.ComposeRequest(song_job_id=UUID(song.id), video_job_id=UUID(video.id)), BackgroundTasks()
         ))
     assert response.value.status_code == 409
+
+
+@pytest.mark.parametrize("show_lyrics", [True, False])
+def test_composition_burns_the_sung_text_unless_turned_off(monkeypatch, tmp_path, show_lyrics):
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    monkeypatch.setattr(main.shutil, "which", lambda _name: "ffmpeg.exe")
+    song = jobs.create("song", {"title": "Test", "duration_seconds": 10, "lyrics": "Ред"}, 0)
+    jobs.update(song.id, status="completed", result={"audio_url": "http://127.0.0.1:8001/song.mp3", "lyrics": "Ред"})
+    video = jobs.create("video", {"prompt": "Test scene", "duration": 5}, 0)
+    jobs.update(video.id, status="completed", result={"video_urls": ["https://cdn.novita.ai/scene.mp4"]})
+    timing = [{"start": 1.0, "end": 2.0, "text": "Ред"}]
+    asked = []
+    monkeypatch.setattr(main, "_sung_timing", lambda song_id: asked.append(song_id) or timing)
+    seen = {}
+
+    def fake_compose(job_id, **kwargs):
+        seen.update(kwargs)
+        return {"formats": ["16x9", "9x16"], "duration_seconds": 10, "lyrics_available": True}
+
+    monkeypatch.setattr(main, "compose_song_video", fake_compose)
+    tasks = BackgroundTasks()
+    request = main.ComposeRequest(song_job_id=UUID(song.id), video_job_id=UUID(video.id), show_lyrics=show_lyrics)
+    composition = asyncio.run(main.create_composition(request, tasks))
+    task = tasks.tasks[0]
+    task.func(*task.args, **task.kwargs)
+    assert jobs.get(composition.id).status == "completed"
+    assert seen["show_lyrics"] is show_lyrics
+    assert seen["timing"] == (timing if show_lyrics else None)
+    assert asked == ([song.id] if show_lyrics else [])
+
+
+def test_compose_request_shows_the_text_by_default():
+    assert main.ComposeRequest(song_job_id=uuid4(), video_job_id=uuid4()).show_lyrics is True

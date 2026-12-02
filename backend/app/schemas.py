@@ -80,6 +80,7 @@ class TrendRequest(BaseModel):
 class ComposeRequest(BaseModel):
     song_job_id: UUID
     video_job_id: UUID
+    show_lyrics: bool = True  # the song text at the bottom, at the times it is sung
 
 
 class ElevenLabsKey(BaseModel):
