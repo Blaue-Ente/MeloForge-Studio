@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Cloud, Layers3, ShieldCheck, Trash2, WandSparkles } from "lucide-react";
 import { AtelierClipResult, AtelierOffline, useAtelierClip, type AtelierBody } from "./AtelierClip";
 import { ModelSelect, useEngines } from "./Engines";
@@ -85,6 +85,24 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
     if (job?.status === "awaiting_confirmation") { setJob(null); window.localStorage.removeItem("meloforge.latestVideoJob"); }
   }, [kind, songId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { window.localStorage.setItem("meloforge.videoKind", kind); }, [kind]);
+
+  // Changing a setting after an estimate makes that price stale too: confirm must never run settings other than
+  // the ones on screen. The model picker filling in its default is not a change.
+  const lastAtelier = useRef<[string, string] | null>(null);
+  useEffect(() => {
+    const settings = JSON.stringify([mode, localOnly, onScreen, aspect, budget, notes]);
+    const previous = lastAtelier.current;
+    lastAtelier.current = [settings, clipModel];
+    if (!previous || (previous[0] === settings && (previous[1] === clipModel || previous[1] === ""))) return;
+    atelierClip.reset();
+  }, [mode, localOnly, onScreen, aspect, budget, notes, clipModel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lastLyrics = useRef<string | null>(null);
+  useEffect(() => {
+    const settings = JSON.stringify([lyricsLocal, aspect, budget, notes]);
+    const previous = lastLyrics.current;
+    lastLyrics.current = settings;
+    if (previous !== null && previous !== settings) lyricsClip.reset();
+  }, [lyricsLocal, aspect, budget, notes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Atelier's own list of video models (its keys, its prices); re-read when Atelier comes online.
   useEffect(() => {

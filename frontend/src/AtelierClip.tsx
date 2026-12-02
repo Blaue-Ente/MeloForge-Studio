@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 
 type Estimate = { known?: boolean; amount_usd?: number; fits_budget?: boolean; breakdown?: { item?: string; label?: string; model?: string; count?: number; usd?: number; amount_usd?: number }[]; downgraded_to_stills?: unknown[] };
-export type AtelierProject = { project: string; status: string; stage?: string; pct?: number; spent_usd?: number; estimate?: Estimate; warnings?: string[]; error?: string | null; outputs?: { video?: string }; package?: { stems: boolean } };
+export type AtelierProject = { project: string; title?: string; status: string; stage?: string; pct?: number; spent_usd?: number; estimate?: Estimate; warnings?: string[]; error?: string | null; outputs?: { video?: string }; package?: { stems: boolean } };
 export type AtelierBody = { mode: "stills" | "mixed" | "video" | "lyrics"; aspect: "16x9" | "9x16"; lyrics_on_screen: boolean; local_only: boolean; budget_usd: number; notes: string; video_provider?: string; video_model?: string };
 export type AtelierClipState = ReturnType<typeof useAtelierClip>;
 
@@ -21,23 +21,40 @@ export function useAtelierClip(songId: string, slot: "atelier" | "lyrics" = "ate
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const storageKey = `meloforge.atelierProject.${songId}${slot === "lyrics" ? ".lyrics" : ""}`;
+  // The song on screen now, the project shown and the key it is saved under. Late replies check these,
+  // so an answer for one song never lands on another and dropping an estimate removes the right key.
+  const songRef = useRef(songId);
+  const projectRef = useRef<AtelierProject | null>(null);
+  const keyRef = useRef<string | null>(null);
+  songRef.current = songId;
+  projectRef.current = project;
+  function show(next: AtelierProject | null, key: string | null) { projectRef.current = next; keyRef.current = key; setProject(next); }
 
   useEffect(() => {
-    setProject(null); setError("");
+    // Leaving a song drops its unconfirmed estimate: a price for old settings must not come back confirmable.
+    if (projectRef.current?.status === "needs_confirm" && keyRef.current) window.localStorage.removeItem(keyRef.current);
+    show(null, null); setError("");
     if (!songId) return;
-    void fetch("/api/v1/atelier/status").then((response) => response.json()).then((data) => { setOnline(Boolean(data.online)); setBaseUrl(data.base_url || ""); }).catch(() => setOnline(false));
+    let alive = true;
+    void fetch("/api/v1/atelier/status").then((response) => response.json()).then((data) => { if (alive) { setOnline(Boolean(data.online)); setBaseUrl(data.base_url || ""); } }).catch(() => { if (alive) setOnline(false); });
     const saved = window.localStorage.getItem(storageKey);
-    if (saved) void fetch(`/api/v1/atelier/musicvideo/${encodeURIComponent(saved)}`).then((response) => response.ok ? response.json() : null).then((data) => { if (data) setProject({ ...data, project: saved }); }).catch(() => undefined);
-  }, [songId, storageKey]);
+    if (saved) void fetch(`/api/v1/atelier/musicvideo/${encodeURIComponent(saved)}`).then((response) => response.ok ? response.json() : null).then((data) => { if (alive && data) show({ ...data, project: saved }, storageKey); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [songId, storageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!project || !ACTIVE.includes(project.status)) return;
+    const name = project.project;
     const timer = window.setTimeout(async () => {
-      try { const response = await fetch(`/api/v1/atelier/musicvideo/${encodeURIComponent(project.project)}`); if (response.ok) setProject({ ...(await response.json()), project: project.project }); }
+      try {
+        const response = await fetch(`/api/v1/atelier/musicvideo/${encodeURIComponent(name)}`);
+        const data = response.ok ? await response.json() : null;
+        if (data && projectRef.current?.project === name) show({ ...data, project: name }, keyRef.current);
+      }
       catch { /* next poll */ }
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [project]);
+  }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function confirm(current: AtelierProject | null = project) {
     if (!current) return;
@@ -46,7 +63,7 @@ export function useAtelierClip(songId: string, slot: "atelier" | "lyrics" = "ate
       const response = await fetch(`/api/v1/atelier/musicvideo/${encodeURIComponent(current.project)}/confirm`, { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(detail(data, "Потвърждението не мина."));
-      setProject({ ...current, ...data, project: current.project, status: data.status || "running" });
+      if (projectRef.current?.project === current.project) show({ ...current, ...data, project: current.project, status: data.status || "running" }, keyRef.current);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Потвърждението не мина."); }
     finally { setBusy(false); }
   }
@@ -54,13 +71,16 @@ export function useAtelierClip(songId: string, slot: "atelier" | "lyrics" = "ate
   // `startIfFree`: a free estimate (lyrics clip with local pictures) starts at once instead of asking.
   async function estimate(body: AtelierBody, startIfFree = false) {
     setBusy(true); setError("");
+    const forSong = songId; const forKey = storageKey;
     let created: AtelierProject | null = null;
     try {
-      const response = await fetch("/api/v1/atelier/musicvideo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: songId, ...body, budget_usd: body.local_only ? 0 : body.budget_usd }) });
+      const response = await fetch("/api/v1/atelier/musicvideo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: forSong, ...body, budget_usd: body.local_only ? 0 : body.budget_usd }) });
       const data = await response.json();
       if (!response.ok) throw new Error(detail(data, "Atelier не прие задачата."));
-      created = data; setProject(data); window.localStorage.setItem(storageKey, data.project);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Atelier не прие задачата."); }
+      // Another song is on screen now (Atelier listens for 1–3 min): this price belongs to the old one, never shown here.
+      if (songRef.current !== forSong) return;
+      created = data; window.localStorage.setItem(forKey, data.project); show(data, forKey);
+    } catch (caught) { if (songRef.current === forSong) setError(caught instanceof Error ? caught.message : "Atelier не прие задачата."); }
     finally { setBusy(false); }
     const est = created?.estimate;
     if (startIfFree && created?.status === "needs_confirm" && est?.known !== false && (est?.amount_usd ?? 0) === 0 && est?.fits_budget !== false) await confirm(created);
@@ -95,7 +115,9 @@ export function useAtelierClip(songId: string, slot: "atelier" | "lyrics" = "ate
   // A price shown for other settings must not stay confirmable: drop an unconfirmed estimate.
   function reset() {
     setError("");
-    if (project?.status === "needs_confirm") { setProject(null); window.localStorage.removeItem(storageKey); }
+    if (projectRef.current?.status !== "needs_confirm") return;
+    if (keyRef.current) window.localStorage.removeItem(keyRef.current);
+    show(null, null);
   }
 
   return { online, baseUrl, project, busy, starting, error, estimate, confirm, startAtelier, openInAtelier, reset };
@@ -116,11 +138,12 @@ export function AtelierClipResult({ clip, budget, onRaiseBudget, onGoLocal }: { 
   const neededBudget = Math.ceil((amount * 1.1) / 0.05) * 0.05;
   const video = project ? `/api/v1/atelier/musicvideo/${encodeURIComponent(project.project)}/video` : "";
   return <>
-    {project && <div className="job-card"><div className="job-head"><span className={`job-state ${project.status === "done" ? "completed" : project.status}`}>{project.status}</span><strong>{project.status === "needs_confirm" ? `~$${amount.toFixed(2)}` : `$${(project.spent_usd ?? 0).toFixed(2)} похарчени`}</strong></div>
+    {project && <div className="job-card"><div className="job-head"><span className={`job-state ${project.status === "done" ? "completed" : project.status}`}>{project.status}</span><b>{project.title || project.project}</b><strong>{project.status === "needs_confirm" ? (est?.known === false ? "цена ?" : `~$${amount.toFixed(2)}`) : `$${(project.spent_usd ?? 0).toFixed(2)} похарчени`}</strong></div>
       {project.package && <p className="inline-notice">{project.package.stems ? "✓ Изпратен с отделен вокал за точен синхрон на текста." : "Изпратен без отделен вокал — Atelier ще го отдели сам."}</p>}
       {(project.warnings || []).map((warning) => <p key={warning} className="inline-notice warn-text">⚠ {warning}</p>)}
       {project.status === "needs_confirm" && <>{est?.breakdown && est.breakdown.length > 0 && <ul className="estimate-list">{est.breakdown.map((row, index) => <li key={index}>{row.label || ROW_LABEL[row.item || ""] || row.item}{row.count ? ` · ${row.count}` : ""}{row.model ? ` · ${row.model}` : ""}<em>${(row.usd ?? row.amount_usd ?? 0).toFixed(3)}</em></li>)}</ul>}
-        {est?.fits_budget === false ? <><p className="inline-notice warn-text">Дори само с картинки клипът струва ~${amount.toFixed(2)} — повече от тавана ${budget.toFixed(2)}.</p>
+        {est?.known === false ? <p className="inline-notice warn-text">Цената на този модел е неизвестна, затова клипът не може да започне. Избери друг видео модел и изчисли пак.</p>
+          : est?.fits_budget === false ? <><p className="inline-notice warn-text">Дори само с картинки клипът струва ~${amount.toFixed(2)} — повече от тавана ${budget.toFixed(2)}.</p>
             <div className="assembly-links"><button className="secondary-button" disabled={clip.busy} onClick={() => onRaiseBudget(neededBudget)}>Вдигни тавана до ${neededBudget.toFixed(2)} и изчисли пак</button>
               <button className="secondary-button" disabled={clip.busy} onClick={onGoLocal}>Направи го локално и безплатно</button></div></>
           : <button className="primary-button large" disabled={clip.busy} onClick={() => void clip.confirm()}><ShieldCheck size={17} />{amount > 0 ? `Потвърди ~$${amount.toFixed(2)} и започни` : "Започни (безплатно)"}</button>}</>}
