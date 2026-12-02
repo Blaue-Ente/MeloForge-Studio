@@ -4,6 +4,7 @@ import { FastMode } from "./FastMode";
 import { EnginesPanel, EnginesStrip, ModelSelect, useEngines } from "./Engines";
 import { JobProgress, type Progress } from "./JobProgress";
 import { VideoPage } from "./VideoPage";
+import { VoiceIntoClip } from "./PublishPanel";
 import { useVideoModels } from "./videoModels";
 import { Clapperboard, Pencil, Trash2, Zap } from "lucide-react";
 import { Activity, AlertCircle, AudioLines, CheckCircle2, Cloud, Cpu, Gauge, HardDrive, Layers3, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles, Video, WandSparkles } from "lucide-react";
@@ -15,7 +16,7 @@ type CatalogModel = { id: string; group: string; label: string; input_usd_per_1m
 const NO_MODELS: CatalogModel[] = []; // stable reference, so effects keyed on the catalog don't loop
 type Resources = { ram_total_gb: number; ram_available_gb: number; gpu: { detected: boolean; vram_total_gb: number | null; vram_available_gb: number | null } };
 type Check = { id: string; label: string; ok: boolean; detail: string };
-type SongJob = { id: string; kind: string; status: string; quote_usd: number; progress?: Progress; payload: { title: string; prompt: string; genre: string; mood: string; language: string; duration_seconds: number; lyrics: string; master_preset?: string; instrumental?: boolean; mode?: string }; provider_task_id?: string | null; result?: { audio_url?: string; lyrics?: string; metadata?: Record<string, unknown>; files?: Record<string, string>; mastering?: unknown } | null; warnings?: string[]; error?: string | null; estimate_note?: string; max_cost_usd?: number };
+type SongJob = { id: string; kind: string; status: string; quote_usd: number; progress?: Progress; payload: { title: string; prompt: string; genre: string; mood: string; language: string; duration_seconds: number; lyrics: string; master_preset?: string; instrumental?: boolean; mode?: string; source_song_id?: string }; provider_task_id?: string | null; result?: { audio_url?: string; lyrics?: string; metadata?: Record<string, unknown>; files?: Record<string, string>; mastering?: unknown } | null; warnings?: string[]; error?: string | null; estimate_note?: string; max_cost_usd?: number };
 
 const fallback: Provider[] = [
   { id: "ollama", name: "Ollama", description: "Local LLM", configured: false, model: null, pricing_configured: true, kind: "local" },
@@ -278,6 +279,7 @@ function MusicStudio({ apiOnline, onMakeClip }: { apiOnline: boolean; onMakeClip
         </div>
         {!editingLyrics ? <details className="lyrics-result"><summary>Покажи текста на песента</summary><pre>{job.result?.lyrics || job.payload.lyrics || "ACE-Step не върна текст в резултата."}</pre></details>
           : <div className="lyrics-edit"><textarea className="lyrics-input" value={editedLyrics} onChange={(event) => setEditedLyrics(event.target.value)} /><p className="inline-notice">Поправките влизат в TXT файла, субтитрите на клиповете и папката за публикуване. Звукът не се променя — за изпят нов текст ползвай „Нова версия с този текст“.</p><div className="fast-actions"><button className="primary-button" onClick={() => void saveEditedLyrics()}>Запази текста</button><button className="secondary-button" onClick={() => setEditingLyrics(false)}>Откажи</button></div></div>}
+        {job.payload.mode === "voice_swap" && job.payload.source_song_id && <VoiceIntoClip sourceSongId={job.payload.source_song_id} swapJobId={job.id} />}
         <VoiceStudio song={job} onCreated={(next: SongJob) => { setJob(next); setWarnings([]); void loadHistory(); }} /></>}
     </div>}</div></section>;
 }

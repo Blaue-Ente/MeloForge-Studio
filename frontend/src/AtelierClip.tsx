@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, ShieldCheck } from "lucide-react";
+import { PublishPanel } from "./PublishPanel";
 
 type Estimate = { known?: boolean; amount_usd?: number; fits_budget?: boolean; breakdown?: { item?: string; label?: string; model?: string; count?: number; usd?: number; amount_usd?: number }[]; downgraded_to_stills?: unknown[] };
-export type AtelierProject = { project: string; title?: string; status: string; stage?: string; pct?: number; spent_usd?: number; estimate?: Estimate; warnings?: string[]; error?: string | null; outputs?: { video?: string }; package?: { stems: boolean } };
+export type AtelierProject = { project: string; title?: string; status: string; stage?: string; pct?: number; spent_usd?: number; estimate?: Estimate; warnings?: string[]; error?: string | null; outputs?: { video?: string; publish_folder?: string }; package?: { stems: boolean } };
 export type AtelierBody = { mode: "stills" | "mixed" | "video" | "lyrics"; aspect: "16x9" | "9x16"; lyrics_on_screen: boolean; local_only: boolean; budget_usd: number; notes: string; video_provider?: string; video_model?: string };
 export type AtelierClipState = ReturnType<typeof useAtelierClip>;
 
@@ -151,7 +152,8 @@ export function AtelierClipResult({ clip, budget, onRaiseBudget, onGoLocal }: { 
       {(project.status === "failed" || project.status === "interrupted") && <p className="inline-notice error-text">{project.error || "Atelier спря задачата."}</p>}
       {project.status === "done" && <><video className="generated-video" src={video} controls /><div className="assembly-links"><a className="primary-button" href={video} download>Изтегли клипа</a>
         <button className="secondary-button" onClick={() => void clip.openInAtelier()}><ExternalLink size={15} />Отвори в Atelier</button></div>
-        <p className="inline-notice">Поправките (една картина, текст, звук) се правят в Atelier.</p></>}
+        <p className="inline-notice">Поправките (една картина, разминаване на текста, нов глас) се правят в Atelier.</p>
+        <PublishPanel target={{ kind: "atelier", project: project.project }} knownFolder={project.outputs?.publish_folder} /></>}
     </div>}
     {clip.error && <p className="inline-notice error-text" role="alert">{clip.error}</p>}
   </>;
