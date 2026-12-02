@@ -186,7 +186,9 @@ def voice_activity(vocals: Path) -> list[bool]:
         energy = sum(s * s for s in chunk) / hop
         db.append(10 * math.log10(energy + 1e-3))
     ranked = sorted(db)
-    pct = lambda p: ranked[min(len(ranked) - 1, int(p / 100 * len(ranked)))]
+    def pct(p: float) -> float:
+        return ranked[min(len(ranked) - 1, int(p / 100 * len(ranked)))]
+
     threshold = max(pct(20) + 18, pct(98) - 30)
     on = [v > threshold for v in db]
     # Close tiny gaps (consonants, breaths inside a phrase), then drop tiny blips.

@@ -79,8 +79,9 @@ def timed_lyric_timeline(timing: list[dict], duration: float) -> list[tuple[floa
 
     A line shows ``LEAD`` s early and stays until the next line takes over, or ``HOLD`` s after its
     end across an instrumental gap."""
-    lines = [l for l in timing if l.get("start") is not None and l.get("end") is not None and str(l.get("text", "")).strip()]
-    lines.sort(key=lambda l: l["start"])
+    lines = [item for item in timing
+             if item.get("start") is not None and item.get("end") is not None and str(item.get("text", "")).strip()]
+    lines.sort(key=lambda item: item["start"])
     timeline = []
     for index, line in enumerate(lines):
         start = max(0.0, line["start"] - LEAD)
