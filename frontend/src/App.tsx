@@ -3,7 +3,8 @@ import { VoiceStudio } from "./VoiceStudio";
 import { FastMode } from "./FastMode";
 import { EnginesPanel, EnginesStrip, ModelSelect, useEngines } from "./Engines";
 import { JobProgress, type Progress } from "./JobProgress";
-import { AtelierClip } from "./AtelierClip";
+import { VideoPage } from "./VideoPage";
+import { useVideoModels } from "./videoModels";
 import { Pencil, Trash2, Zap } from "lucide-react";
 import { Activity, AlertCircle, AudioLines, CheckCircle2, Cloud, Cpu, Gauge, HardDrive, Layers3, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles, Video, WandSparkles } from "lucide-react";
 
@@ -11,20 +12,10 @@ type View = "fast" | "control" | "music" | "video";
 type Mode = "local_first" | "hybrid" | "cloud_quality";
 type Provider = { id: string; name: string; description: string; configured: boolean; model: string | null; pricing_configured: boolean; input_usd_per_1m?: number; output_usd_per_1m?: number; video_cost_per_second_usd?: number | null; video_model?: string | null; kind: "local" | "cloud"; ready?: boolean };
 type CatalogModel = { id: string; group: string; label: string; input_usd_per_1m: number; output_usd_per_1m: number; usd_per_lyrics: number };
-type VideoModel = { id: string; name: string; resolutions: string[]; min_seconds: number; max_seconds: number };
-type VideoCatalog = { models: VideoModel[]; default: string; max_seconds: number; configured: boolean };
-const FALLBACK_VIDEO: VideoCatalog = { models: [{ id: "MiniMax-H3", name: "MiniMax H3", resolutions: ["768P", "2K"], min_seconds: 4, max_seconds: 15 }], default: "MiniMax-H3", max_seconds: 8, configured: false };
-function useVideoModels(): VideoCatalog {
-  const [catalog, setCatalog] = useState<VideoCatalog>(FALLBACK_VIDEO);
-  useEffect(() => { void fetch("/api/v1/providers/novita/video-models").then((r) => r.ok ? r.json() : FALLBACK_VIDEO).then((d: VideoCatalog) => setCatalog(d.models?.length ? d : FALLBACK_VIDEO)).catch(() => undefined); }, []);
-  return catalog;
-}
 const NO_MODELS: CatalogModel[] = []; // stable reference, so effects keyed on the catalog don't loop
 type Resources = { ram_total_gb: number; ram_available_gb: number; gpu: { detected: boolean; vram_total_gb: number | null; vram_available_gb: number | null } };
 type Check = { id: string; label: string; ok: boolean; detail: string };
 type SongJob = { id: string; kind: string; status: string; quote_usd: number; progress?: Progress; payload: { title: string; prompt: string; genre: string; mood: string; language: string; duration_seconds: number; lyrics: string; master_preset?: string; instrumental?: boolean; mode?: string }; provider_task_id?: string | null; result?: { audio_url?: string; lyrics?: string; metadata?: Record<string, unknown>; files?: Record<string, string>; mastering?: unknown } | null; warnings?: string[]; error?: string | null; estimate_note?: string; max_cost_usd?: number };
-type VideoJob = { id: string; kind: string; status: string; quote_usd: number; payload: { prompt: string; duration: number; size: string; resolution?: string; video_model_name?: string }; provider_task_id?: string | null; result?: { video_urls?: string[] } | null; error?: string | null; estimate_note?: string; max_cost_usd?: number };
-type MediaJob = { id: string; kind: string; status: string; progress?: Progress; payload: { song_job_id: string; video_job_id: string }; result?: { formats?: string[]; duration_seconds?: number; lyrics_available?: boolean } | null; error?: string | null };
 
 const fallback: Provider[] = [
   { id: "ollama", name: "Ollama", description: "Local LLM", configured: false, model: null, pricing_configured: true, kind: "local" },
@@ -42,7 +33,7 @@ export default function App() {
   async function savePreferences() { setSaving(true); setNotice(""); try { const response = await fetch("/api/v1/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ default_mode: mode, max_task_budget_usd: budget, allow_cloud_fallback: fallbackAllowed }) }); if (!response.ok) throw new Error("save failed"); const data = await response.json(); setMode(data.default_mode); setBudget(data.max_task_budget_usd); setFallbackAllowed(data.allow_cloud_fallback); setNotice("Настройките са запазени локално. API ключове не се записват тук."); } catch { setNotice("Настройките не бяха записани. Провери дали backend работи."); } finally { setSaving(false); } }
   useEffect(() => { void refresh(); }, []);
   const configured = providers.filter((p) => p.configured).length; const cloudCount = providers.filter((p) => p.kind === "cloud" && p.configured).length;
-  return <div className="shell"><aside className="sidebar"><div className="brand"><div className="brand-icon"><AudioLines /></div><div><b>MeloForge</b><small>STUDIO</small></div></div><p className="side-label">РЕЖИМ</p><nav><Nav active={view === "fast"} icon={<Zap size={17} />} label="Бърз режим" onClick={() => go("fast")} /><Nav active={view === "music"} icon={<AudioLines size={17} />} label="Music Studio (пълен)" onClick={() => go("music")} /><Nav active={view === "video"} icon={<Video size={17} />} label="Музикален клип" onClick={() => go("video")} /><Nav active={view === "control"} icon={<Layers3 size={17} />} label="Настройки и AI модели" onClick={() => go("control")} /></nav></aside><main><header><div><small className="eyebrow">MELOFORGE / {view === "fast" ? "БЪРЗ РЕЖИМ" : view === "control" ? "НАСТРОЙКИ" : view === "music" ? "MUSIC STUDIO" : "КЛИП"}</small><h1>{view === "fast" ? "Песен в 5 стъпки" : view === "control" ? "Настройки и AI модели" : view === "music" ? "Music Studio" : "Музикален клип"}</h1></div><div className="actions"><span className={`api ${api}`}><i />{api === "online" ? "API свързан" : api === "offline" ? "API недостъпен" : "Проверка…"}</span><button className="refresh" onClick={() => void refresh()} disabled={loading} aria-label="Обнови"><RefreshCw size={17} /></button></div></header>{view !== "control" && api === "online" && <EnginesStrip onChange={() => go("control")} />}{view === "fast" && <FastMode apiOnline={api === "online"} onOpenStudio={() => go("music")} />}{view === "control" && <ControlCenter resources={resources} providers={providers} checks={checks} configured={configured} cloudCount={cloudCount} mode={mode} setMode={setMode} budget={budget} setBudget={setBudget} fallbackAllowed={fallbackAllowed} setFallbackAllowed={setFallbackAllowed} savePreferences={() => void savePreferences()} saving={saving} notice={notice} loading={loading} refreshProviders={() => void refresh()} />}{view === "music" && <MusicStudio apiOnline={api === "online"} />}{view === "video" && <VideoStudio apiOnline={api === "online"} checks={checks} />}<footer>MELOFORGE STUDIO <span>Adaptive local + cloud AI architecture</span><span>v0.4.0</span></footer></main></div>;
+  return <div className="shell"><aside className="sidebar"><div className="brand"><div className="brand-icon"><AudioLines /></div><div><b>MeloForge</b><small>STUDIO</small></div></div><p className="side-label">РЕЖИМ</p><nav><Nav active={view === "fast"} icon={<Zap size={17} />} label="Бърз режим" onClick={() => go("fast")} /><Nav active={view === "music"} icon={<AudioLines size={17} />} label="Music Studio (пълен)" onClick={() => go("music")} /><Nav active={view === "video"} icon={<Video size={17} />} label="Музикален клип" onClick={() => go("video")} /><Nav active={view === "control"} icon={<Layers3 size={17} />} label="Настройки и AI модели" onClick={() => go("control")} /></nav></aside><main><header><div><small className="eyebrow">MELOFORGE / {view === "fast" ? "БЪРЗ РЕЖИМ" : view === "control" ? "НАСТРОЙКИ" : view === "music" ? "MUSIC STUDIO" : "КЛИП"}</small><h1>{view === "fast" ? "Песен в 5 стъпки" : view === "control" ? "Настройки и AI модели" : view === "music" ? "Music Studio" : "Музикален клип"}</h1></div><div className="actions"><span className={`api ${api}`}><i />{api === "online" ? "API свързан" : api === "offline" ? "API недостъпен" : "Проверка…"}</span><button className="refresh" onClick={() => void refresh()} disabled={loading} aria-label="Обнови"><RefreshCw size={17} /></button></div></header>{view !== "control" && api === "online" && <EnginesStrip onChange={() => go("control")} />}{view === "fast" && <FastMode apiOnline={api === "online"} onOpenStudio={() => go("music")} />}{view === "control" && <ControlCenter resources={resources} providers={providers} checks={checks} configured={configured} cloudCount={cloudCount} mode={mode} setMode={setMode} budget={budget} setBudget={setBudget} fallbackAllowed={fallbackAllowed} setFallbackAllowed={setFallbackAllowed} savePreferences={() => void savePreferences()} saving={saving} notice={notice} loading={loading} refreshProviders={() => void refresh()} />}{view === "music" && <MusicStudio apiOnline={api === "online"} />}{view === "video" && <VideoPage apiOnline={api === "online"} checks={checks} />}<footer>MELOFORGE STUDIO <span>Adaptive local + cloud AI architecture</span><span>v0.4.0</span></footer></main></div>;
 }
 
 function ControlCenter({ resources, providers, checks, configured, cloudCount, mode, setMode, budget, setBudget, fallbackAllowed, setFallbackAllowed, savePreferences, saving, notice, loading, refreshProviders }: { resources: Resources | null; providers: Provider[]; checks: Check[]; configured: number; cloudCount: number; mode: Mode; setMode: (value: Mode) => void; budget: number; setBudget: (value: number) => void; fallbackAllowed: boolean; setFallbackAllowed: (value: boolean) => void; savePreferences: () => void; saving: boolean; notice: string; loading: boolean; refreshProviders: () => void }) {
@@ -284,164 +275,8 @@ function MusicStudio({ apiOnline }: { apiOnline: boolean }) {
         </div>
         {!editingLyrics ? <details className="lyrics-result"><summary>Покажи текста на песента</summary><pre>{job.result?.lyrics || job.payload.lyrics || "ACE-Step не върна текст в резултата."}</pre></details>
           : <div className="lyrics-edit"><textarea className="lyrics-input" value={editedLyrics} onChange={(event) => setEditedLyrics(event.target.value)} /><p className="inline-notice">Поправките влизат в TXT файла, субтитрите на клиповете и папката за публикуване. Звукът не се променя — за изпят нов текст ползвай „Нова версия с този текст“.</p><div className="fast-actions"><button className="primary-button" onClick={() => void saveEditedLyrics()}>Запази текста</button><button className="secondary-button" onClick={() => setEditingLyrics(false)}>Откажи</button></div></div>}
-        <AtelierClip song={job} />
         <VoiceStudio song={job} onCreated={(next: SongJob) => { setJob(next); setWarnings([]); void loadHistory(); }} /></>}
     </div>}</div></section>;
-}
-function VideoStudio({ apiOnline, checks }: { apiOnline: boolean; checks: Check[] }) {
-  const ffmpeg = checks.find((check) => check.id === "ffmpeg");
-  const [prompt, setPrompt] = useState("Cinematic night drive through a neon-lit European city, emotional and atmospheric, slow camera movement");
-  const [duration, setDuration] = useState(5);
-  const engines = useEngines(); const videoChoice = engines.status?.video.choice || ""; const usesModal = videoChoice.startsWith("modal|");
-  async function chooseVideoModel(id: string) { setJob(null); try { await engines.choose("video", id); if (id.startsWith("novita|")) setVideoModelId(id.split("|")[1]); } catch (caught) { setError(caught instanceof Error ? caught.message : "Изборът не се записа."); } }
-  const [size, setSize] = useState("1280*720");
-  const videoCatalog = useVideoModels();
-  const [videoModelId, setVideoModelId] = useState(""); const [resolution, setResolution] = useState("");
-  const chosenModel = videoCatalog.models.find((item) => item.id === (videoModelId || (videoChoice.startsWith("novita|") ? videoChoice.split("|")[1] : "") || videoCatalog.default)) || videoCatalog.models[0];
-  // Offer the usual clip lengths that this model supports, up to the cap set in the backend.
-  const durationOptions = [4, 5, 6, 8, 10, 15].filter((value) => value >= chosenModel.min_seconds && value <= Math.min(chosenModel.max_seconds, videoCatalog.max_seconds));
-  const chosenResolution = chosenModel.resolutions.includes(resolution) ? resolution : (chosenModel.resolutions.includes("768P") ? "768P" : chosenModel.resolutions[0]);
-  useEffect(() => { if (durationOptions.length && !durationOptions.includes(duration)) setDuration(durationOptions.includes(5) ? 5 : durationOptions[0]); }, [chosenModel.id, videoCatalog.max_seconds]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [job, setJob] = useState<VideoJob | null>(null);
-  const [songJob, setSongJob] = useState<SongJob | null>(null);
-  const [mediaJob, setMediaJob] = useState<MediaJob | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [songs, setSongs] = useState<SongJob[]>([]); const [vizSongId, setVizSongId] = useState(""); const [vizStyle, setVizStyle] = useState("spectrum"); const [vizPalette, setVizPalette] = useState("neon"); const [vizLyrics, setVizLyrics] = useState(false);
-  const [vizJob, setVizJob] = useState<MediaJob | null>(null); const [vizBusy, setVizBusy] = useState(false); const [vizError, setVizError] = useState("");
-  const [clipSongId, setClipSongId] = useState(""); const clipSong = songs.find((item) => item.id === clipSongId);
-
-  useEffect(() => {
-    let alive = true;
-    void fetch("/api/v1/jobs?kind=song&limit=30").then((response) => response.json()).then((data) => {
-      if (!alive) return;
-      const ready = (data.jobs || []).filter((item: SongJob) => item.status === "completed" && item.result?.files?.mp3);
-      setSongs(ready); if (ready.length) { setVizSongId(ready[0].id); setClipSongId(ready[0].id); }
-    }).catch(() => undefined);
-    const savedViz = window.localStorage.getItem("meloforge.latestVisualizerJob");
-    if (savedViz) void fetch(`/api/v1/jobs/${savedViz}`).then((response) => response.ok ? response.json() : null).then((data) => { if (alive && data?.kind === "composition") setVizJob(data); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, []);
-
-  useEffect(() => {
-    if (!vizJob || !["queued", "running"].includes(vizJob.status)) return;
-    const timer = window.setTimeout(async () => {
-      try { const response = await fetch(`/api/v1/jobs/${vizJob.id}`); if (response.ok) setVizJob(await response.json()); }
-      catch { /* The next poll can recover. */ }
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [vizJob]);
-
-  async function deleteClip() {
-    if (!vizJob || !window.confirm("Да изтрия ли този клип от MeloForge? Копието в Музика\\MeloForge остава.")) return;
-    const response = await fetch(`/api/v1/jobs/${vizJob.id}/delete`, { method: "POST" });
-    if (response.ok) { setVizJob(null); window.localStorage.removeItem("meloforge.latestVisualizerJob"); }
-  }
-
-  async function createVisualizer() {
-    setVizBusy(true); setVizError("");
-    try {
-      const response = await fetch("/api/v1/media/visualizer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: vizSongId, style: vizStyle, palette: vizPalette, show_lyrics: vizLyrics }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Клипът не можа да започне.");
-      setVizJob(data); window.localStorage.setItem("meloforge.latestVisualizerJob", data.id);
-    } catch (caught) { setVizError(caught instanceof Error ? caught.message : "Клипът не можа да започне."); }
-    finally { setVizBusy(false); }
-  }
-
-  useEffect(() => {
-    let alive = true;
-    const savedVideoId = window.localStorage.getItem("meloforge.latestVideoJob");
-    const savedSongId = window.localStorage.getItem("meloforge.latestSongJob");
-    const savedMediaId = window.localStorage.getItem("meloforge.latestCompositionJob");
-    const restore = async (id: string | null, accept: (data: any) => void, kind: string) => {
-      if (!id) return;
-      try {
-        const response = await fetch(`/api/v1/jobs/${id}`);
-        const data = response.ok ? await response.json() : null;
-        if (alive && data?.kind === kind) accept(data);
-      } catch { /* Keep the studio usable when saved jobs cannot be restored. */ }
-    };
-    void Promise.all([
-      restore(savedVideoId, setJob, "video"),
-      restore(savedSongId, setSongJob, "song"),
-      restore(savedMediaId, setMediaJob, "composition"),
-    ]);
-    return () => { alive = false; };
-  }, []);
-
-  useEffect(() => {
-    if (![job?.status, songJob?.status, mediaJob?.status].some((status) => status === "running" || status === "queued")) return;
-    const timer = window.setTimeout(async () => {
-      const poll = async (id: string, apply: (data: any) => void) => {
-        try { const response = await fetch(`/api/v1/jobs/${id}`); if (response.ok) apply(await response.json()); }
-        catch { /* Keep the previous state; the next poll can recover. */ }
-      };
-      await Promise.all([
-        job?.status === "running" ? poll(job.id, setJob) : Promise.resolve(),
-        songJob?.status === "running" ? poll(songJob.id, setSongJob) : Promise.resolve(),
-        mediaJob && ["running", "queued"].includes(mediaJob.status) ? poll(mediaJob.id, setMediaJob) : Promise.resolve(),
-      ]);
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [job, songJob, mediaJob]);
-
-  async function getQuote() {
-    setBusy(true); setError(""); setJob(null);
-    try {
-      const response = await fetch("/api/v1/jobs/video/quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(usesModal ? { prompt, duration, size } : { prompt, duration, size, video_model: chosenModel.id, resolution: chosenResolution }) });
-      const data = await response.json().catch(() => ({ detail: `Сървърът върна грешка ${response.status}.` }));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Неуспешна ценова оценка.");
-      setJob(data);
-      window.localStorage.setItem("meloforge.latestVideoJob", data.id);
-      setMediaJob(null);
-      window.localStorage.removeItem("meloforge.latestCompositionJob");
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Backend не е достъпен."); }
-    finally { setBusy(false); }
-  }
-
-  async function confirmGeneration() {
-    if (!job || job.status !== "awaiting_confirmation") return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`/api/v1/jobs/${job.id}/confirm`, { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Видео доставчикът не прие задачата.");
-      setJob(data);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Неуспешно изпращане към видео доставчика.");
-      try { const current = await fetch(`/api/v1/jobs/${job.id}`); if (current.ok) setJob(await current.json()); } catch { /* Keep the quoted job visible for recovery. */ }
-    }
-    finally { setBusy(false); }
-  }
-
-  async function composeFullVideo() {
-    if (!job || job.status !== "completed" || !songJob || songJob.status !== "completed") return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch("/api/v1/media/compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: songJob.id, video_job_id: job.id }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Монтажът не можа да започне.");
-      setMediaJob(data); window.localStorage.setItem("meloforge.latestCompositionJob", data.id);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Монтажът не можа да започне."); }
-    finally { setBusy(false); }
-  }
-
-  const songReady = songJob?.status === "completed" && Boolean(songJob.result?.audio_url);
-  const videoReady = job?.status === "completed" && Boolean(job.result?.video_urls?.length);
-  return <section className="studio-layout"><div className="studio-intro"><small className="eyebrow">MUSIC VIDEO</small><h2>Клип за цялата<br /><span>песен, по твой избор.</span></h2><p>Три пътя: пълен клип с Atelier (сценарий, кадри и монтаж в ритъма за 2–5 минути), безплатна визуализация, или кратка AI сцена (Novita или собствения Modal LTX), повторена по дължината на песента.</p><div className="safety-strip"><Cloud /> Платената генерация започва само след потвърждение. Финалният монтаж е локален.</div><div className="preflight"><b>Локален монтаж</b><span className={ffmpeg?.ok ? "good" : "warn"}>{ffmpeg?.ok ? "FFmpeg готов" : "FFmpeg не е открит"}</span></div></div><div className="panel video-flow"><div className="job-card atelier-card"><div className="job-head"><b>Пълен клип за песента · Atelier</b><span className="job-state">цяла дължина · с таван на разхода</span></div>
-      {songs.length === 0 ? <p className="inline-notice">Няма мастерирана песен. Създай песен в Music Studio.</p> : <><label>Песен<select value={clipSongId} onChange={(event) => setClipSongId(event.target.value)}>{songs.map((item) => <option key={item.id} value={item.id}>{item.payload.title || item.payload.prompt.slice(0, 40)} · {item.payload.duration_seconds}s</option>)}</select></label>
-      {clipSong && <AtelierClip song={clipSong} embedded />}</>}
-    </div>
-    <div className="job-card viz-card"><div className="job-head"><b>Безплатен клип · визуализация на звука</b><span className="job-state completed">Локално · $0</span></div><p>Анимиран фон, визуализация, която реагира на музиката, заглавие и по желание текст на екрана. Без AI видео и без API разходи.</p>
-      {songs.length === 0 ? <p className="inline-notice">Няма мастерирана песен. Създай песен в Music Studio.</p> : <><label>Песен<select value={vizSongId} onChange={(event) => setVizSongId(event.target.value)}>{songs.map((item) => <option key={item.id} value={item.id}>{item.payload.title || item.payload.prompt.slice(0, 40)} · {item.payload.duration_seconds}s</option>)}</select></label>
-      <div className="form-grid"><label>Стил<select value={vizStyle} onChange={(event) => setVizStyle(event.target.value)}><option value="spectrum">Спектър</option><option value="wave">Вълна</option><option value="pulse">Пулс (осцилоскоп)</option></select></label><label>Палитра<select value={vizPalette} onChange={(event) => setVizPalette(event.target.value)}><option value="neon">Неон</option><option value="sunset">Залез</option><option value="ocean">Океан</option><option value="mono">Монохром</option></select></label></div>
-      <label className="checkline"><input type="checkbox" checked={vizLyrics} onChange={(event) => setVizLyrics(event.target.checked)} /> Текст на екрана (приблизителен тайминг)</label>
-      <button className="primary-button large" disabled={!apiOnline || vizBusy || !ffmpeg?.ok || !vizSongId || Boolean(vizJob && ["queued", "running"].includes(vizJob.status))} onClick={() => void createVisualizer()}><Layers3 size={17} />{vizJob && ["queued", "running"].includes(vizJob.status) ? "Рендерира се…" : "Създай клип 16:9 и 9:16"}</button></>}
-      {vizError && <p className="inline-notice error-text">{vizError}</p>}
-      {vizJob && <>{["queued", "running"].includes(vizJob.status) && <JobProgress progress={vizJob.progress} fallback="Рендерирам локално с FFmpeg…" />}{vizJob.status === "failed" && <p className="inline-notice error-text">{vizJob.error}</p>}{vizJob.status === "completed" && <><video className="generated-video" src={`/api/v1/media/${vizJob.id}/16x9`} controls /><div className="assembly-links"><a className="primary-button" href={`/api/v1/media/${vizJob.id}/16x9`} download>Изтегли 16:9 · YouTube</a><a className="primary-button" href={`/api/v1/media/${vizJob.id}/9x16`} download>Изтегли 9:16 · Shorts/TikTok/Reels</a>{vizJob.result?.lyrics_available && <a className="text-download" href={`/api/v1/media/${vizJob.id}/lyrics`} download>Текст · TXT</a>}</div><div className="danger-row"><button className="secondary-button compact danger" onClick={() => void deleteClip()}><Trash2 size={14} />Изтрий клипа</button></div></>}</>}
-    </div>
-    <div className="section-divider"><b>Кратка AI сцена · {usesModal ? "Modal LTX · собствена видеокарта" : `Novita ${chosenModel.name}`} (върти се в цикъл до края на песента)</b><span>{usesModal ? "платено · месечен лимит Modal" : videoCatalog.configured ? "платено" : "платено, изисква Novita ключ в Resource Manager"}</span></div><label className="video-label">Опиши сцената<textarea className="video-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={800} /></label><div className="form-grid video-options"><label>Модел{engines.status ? <ModelSelect task={engines.status.video} value={videoChoice} onChange={(id) => void chooseVideoModel(id)} /> : <select disabled><option>Зареждане…</option></select>}</label>{!usesModal && <><label>Резолюция<select value={chosenResolution} onChange={(event) => setResolution(event.target.value)}>{chosenModel.resolutions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label></>}<label>Продължителност<select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>{(usesModal ? [5, 8, 10] : durationOptions).map((value) => <option key={value} value={value}>{value} секунди</option>)}</select></label><label>Формат<select value={size} onChange={(event) => setSize(event.target.value)}><option value="1280*720">16:9 · YouTube</option><option value="720*1280">9:16 · Shorts/TikTok/Reels</option><option value="624*624">1:1 · квадрат</option></select></label></div><button className="primary-button large" disabled={!apiOnline || busy || prompt.trim().length < 3} onClick={() => void getQuote()}><WandSparkles size={17} />{busy ? "Изчисляване…" : "Изчисли цена"}</button>{!apiOnline && <p className="inline-notice">Backend е офлайн.</p>}{error && <p className="inline-notice error-text" role="alert">{error}</p>}{job && <div className="job-card"><div className="job-head"><span className={`job-state ${job.status}`}>{job.status === "awaiting_confirmation" ? "Чака потвърждение" : job.status === "queued" ? "На опашка" : job.status === "running" ? "Генерира се" : job.status === "completed" ? "Готово" : "Неуспешно"}</span><strong>${job.quote_usd.toFixed(4)}</strong></div><p>{job.estimate_note || `Novita ${job.payload.video_model_name || "MiniMax"} · ${job.payload.resolution || ""} · ${job.payload.duration}s`}</p>{job.status === "awaiting_confirmation" && <button className="primary-button large" disabled={busy} onClick={() => void confirmGeneration()}><ShieldCheck size={17} />Потвърди и генерирай за ${job.quote_usd.toFixed(4)}</button>}{job.status === "running" && <p className="inline-notice">Задача {job.provider_task_id || "изпратена"}. Статусът се обновява автоматично.</p>}{job.status === "failed" && <p className="inline-notice error-text">{job.error || "Генерацията не беше успешна."}</p>}{job.status === "completed" && (job.result?.video_urls?.length ? job.result.video_urls.map((url) => <video key={url} className="generated-video" src={url} controls />) : <p className="inline-notice">Видеото е завършено, но доставчикът не върна preview URL.</p>)}</div>}{(songReady || (job?.status === "completed" && !songReady)) && <div className="job-card assembly-card"><div className="job-head"><b>Пълно музикално видео</b><span className="job-state">Локално · без допълнителна API такса</span></div><p>{songReady ? `Песен: ${songJob?.payload.title || "ACE-Step"} · ${songJob?.payload.duration_seconds}s` : "Създай и завърши песен в Song Builder, за да я свържеш с видеото."}{videoReady ? " · видео готово" : ""}</p>{songReady && videoReady && !mediaJob && <button className="primary-button large" disabled={busy || !ffmpeg?.ok} onClick={() => void composeFullVideo()}><Layers3 size={17} />Сглоби песен и видео</button>}{mediaJob && <><div className="job-head"><span className={`job-state ${mediaJob.status}`}>{mediaJob.status === "queued" || mediaJob.status === "running" ? "Обработва се локално" : mediaJob.status === "completed" ? "Монтажът е готов" : "Монтажът не завърши"}</span></div>{mediaJob.status === "queued" || mediaJob.status === "running" ? <p className="inline-notice">Повтарям видео сцената до дължината на песента и създавам 16:9 и 9:16 версии.</p> : mediaJob.status === "failed" ? <><p className="inline-notice error-text">{mediaJob.error}</p><button className="primary-button" disabled={busy} onClick={() => void composeFullVideo()}>Опитай отново</button></> : <div className="assembly-links"><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/16x9`} download>Изтегли 16:9 · 720p</a><a className="primary-button" href={`/api/v1/media/${mediaJob.id}/9x16`} download>Изтегли 9:16 · 720p</a>{mediaJob.result?.lyrics_available && <a className="text-download" href={`/api/v1/media/${mediaJob.id}/lyrics`} download>Изтегли текста · TXT</a>}</div>}</>}</div>}</div></section>;
 }
 function Flow({ n, title, detail }: { n: string; title: string; detail: string }) { return <div className="flow-step"><span>{n}</span><div><b>{title}</b><small>{detail}</small></div></div>; }
 function Nav({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) { return <button className={active ? "active" : ""} onClick={onClick}>{icon}{label}</button>; }
