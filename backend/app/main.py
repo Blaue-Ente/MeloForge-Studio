@@ -1398,7 +1398,7 @@ def _collect_atelier_clip(project: str, state: dict) -> None:
     video = Path((state.get("outputs") or {}).get("video") or "")
     if not entry or entry.get("in_library") or state.get("status") != "done" or video.suffix.lower() != ".mp4":
         return
-    modes = {"stills": "кадри", "mixed": "смесен", "video": "видео"}
+    modes = {"stills": "кадри", "mixed": "смесен", "video": "видео", "lyrics": "текстов"}
     try:
         if library.add_clip(entry["song_job_id"], video, f"клип {modes.get(entry.get('mode'), '')} {entry.get('aspect', '')} {project[-15:]}"):
             entry["in_library"] = True
