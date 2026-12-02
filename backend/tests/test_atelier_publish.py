@@ -118,3 +118,19 @@ def test_a_voice_swap_goes_into_the_clip(client, calls, packages):
     method, url, body = calls[-1]
     assert method == "POST" and url.endswith("/api/musicvideo/%D0%BF%D0%B5%D1%81%D0%B5%D0%BD-20261202-090000/audio")
     assert body == {"song_dir": f"C:/songs/{swap.id}/package"} and packages == [(swap.id, False)]
+
+
+def test_atelier_errors_read_as_text(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    real = httpx.AsyncClient
+
+    def reply(request):
+        return httpx.Response(400, json={"error": {"code": "validation_error", "message": "Клипът още не е готов.", "status": 400}})
+
+    monkeypatch.setattr(atelier.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(reply), **kw))
+    with pytest.raises(atelier.AtelierError) as caught:
+        asyncio.run(atelier._call("POST", "http://127.0.0.1:8765/api/publish/jobs", json={}))
+    assert str(caught.value) == "Клипът още не е готов." and caught.value.status == 400

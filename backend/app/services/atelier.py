@@ -43,6 +43,8 @@ async def _call(method: str, url: str, *, json: dict | None = None, timeout: flo
         body = {"detail": response.text[:300]}
     if response.status_code >= 400:
         detail = body.get("detail") or body.get("error") if isinstance(body, dict) else body
+        if isinstance(detail, dict):  # Atelier's {"error": {"code", "message", "status"}}
+            detail = detail.get("message") or detail.get("code")
         raise AtelierError(str(detail or f"Atelier върна {response.status_code}"), response.status_code, body)
     return body if isinstance(body, dict) else {"data": body}
 
