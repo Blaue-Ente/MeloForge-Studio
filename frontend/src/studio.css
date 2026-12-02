@@ -90,3 +90,5 @@
 .secondary-button.danger{color:#ff9b9b;border-color:#5a2a2a}.secondary-button.danger:hover{background:#2a1212}
 .lyrics-edit textarea{width:100%;min-height:260px}
 .song-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}.song-actions button{display:inline-flex;align-items:center;gap:6px}
+.publish-panel{margin-top:14px;padding-top:12px;border-top:1px solid #2a465c}.publish-panel .assembly-links{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.publish-panel .assembly-links button{display:flex;align-items:center;justify-content:center;gap:7px;margin:0}.publish-panel small{word-break:break-all;color:#a9dced}
+.voice-into-clip label{display:grid;gap:6px;margin:8px 0}.voice-into-clip .primary-button{margin-top:6px}

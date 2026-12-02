@@ -83,6 +83,25 @@ class ComposeRequest(BaseModel):
     show_lyrics: bool = True  # the song text at the bottom, at the times it is sung
 
 
+class AtelierPublishRequest(BaseModel):
+    """Prepare a finished clip for posting: Atelier writes the files into one folder per song."""
+
+    # visualizer / loop: a MeloForge composition job; atelier: a clip Atelier made itself
+    kind: Literal["visualizer", "loop", "atelier"]
+    job_id: UUID | None = None
+    project: str | None = Field(default=None, pattern=r"^[^/\\]{1,120}$")
+
+
+class AtelierPublishOpen(BaseModel):
+    folder: str = Field(min_length=3, max_length=500)
+
+
+class AtelierAudioRequest(BaseModel):
+    """Put a song (e.g. a voice swap of the clip's song, same length) into a finished Atelier clip."""
+
+    song_job_id: UUID
+
+
 class ElevenLabsKey(BaseModel):
     key: str = Field(min_length=10, max_length=200)
 

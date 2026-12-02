@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import Path as Path_
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,6 +19,9 @@ from app import modal_budget
 from app.config import get_settings
 from app.schemas import (
     AceStepConfigUpdate,
+    AtelierAudioRequest,
+    AtelierPublishOpen,
+    AtelierPublishRequest,
     AtelierVideoRequest,
     ChatRequest,
     ComposeRequest,
@@ -1431,6 +1435,92 @@ def _collect_atelier_clip(project: str, state: dict) -> None:
             _atelier_projects_file().write_text(json.dumps(projects, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError as exc:
         logger.warning("Library copy of Atelier clip %s failed: %s", project, exc)
+
+
+async def _song_dir(song_job_id: str) -> str:
+    """The song's ``meloforge.song/1`` package without stems: publishing and re-muxing need only the master."""
+    try:
+        package = await asyncio.to_thread(export_package, song_job_id, None, stems=False)
+    except PackageError as exc:
+        raise HTTPException(409, _PACKAGE_ERRORS.get(str(exc), "Пакетът не беше създаден.")) from exc
+    return package["song_dir"]
+
+
+def _composition_publish_body(kind: str, job_id: str) -> tuple[dict, str]:
+    """What Atelier needs to publish a MeloForge visualizer or loop clip, plus the song it belongs to."""
+    job = jobs.get(job_id)
+    if not job or job.kind != "composition" or job.status != "completed":
+        raise HTTPException(404, "Клипът не е готов.")
+    result = job.result or {}
+    formats = result.get("formats") or ["16x9", "9x16"]
+    videos = {aspect: output_path(job.id, aspect) for aspect in formats}
+    if not videos.get("16x9") or not all(path.is_file() for path in videos.values()):
+        raise HTTPException(409, "Файловете на клипа липсват. Направи клипа отново.")
+    body = {
+        "videos": {aspect: str(path) for aspect, path in videos.items()},
+        "source": kind,
+        "lyrics_on_screen": bool(result.get("lyrics_on_screen")),
+    }
+    if kind == "loop":
+        video = jobs.get(str(job.payload.get("video_job_id") or ""))
+        body["video_model"] = str((video.payload if video else {}).get("video_model_name") or "")
+    song_id = str(job.payload.get("song_job_id") or result.get("song_job_id") or "")
+    if not song_id:
+        raise HTTPException(409, "Не знам от коя песен е клипът.")
+    return body, song_id
+
+
+@app.post("/api/v1/atelier/publish")
+async def atelier_publish(request: AtelierPublishRequest):
+    """Prepare a clip for posting. Atelier writes the folder in the background; poll /atelier/publish/{id}."""
+    if request.kind == "atelier":
+        if not request.project:
+            raise HTTPException(422, "Липсва клипът (project).")
+        body = {"project": request.project}
+    else:
+        if not request.job_id:
+            raise HTTPException(422, "Липсва клипът (job_id).")
+        body, song_id = _composition_publish_body(request.kind, str(request.job_id))
+        body["song_dir"] = await _song_dir(song_id)
+    try:
+        return await atelier.publish_start(settings.atelier_base_url, body)
+    except atelier.AtelierError as exc:
+        raise _atelier_error(exc) from exc
+
+
+@app.get("/api/v1/atelier/publish/{publish_id}")
+async def atelier_publish_status(publish_id: str = Path_(pattern=r"^[0-9a-f]{12}$")):
+    try:
+        return await atelier.publish_status(settings.atelier_base_url, publish_id)
+    except atelier.AtelierError as exc:
+        raise _atelier_error(exc) from exc
+
+
+@app.post("/api/v1/atelier/publish/open")
+async def atelier_publish_open(request: AtelierPublishOpen):
+    try:
+        return await atelier.publish_open(settings.atelier_base_url, request.folder)
+    except atelier.AtelierError as exc:
+        raise _atelier_error(exc) from exc
+
+
+@app.get("/api/v1/atelier/clips")
+async def atelier_clips(song_job_id: str = Query(min_length=1, max_length=64)):
+    """The Atelier clips made for one song, newest first (project names end with their date)."""
+    projects = _atelier_projects()
+    clips = [{"project": name, **entry} for name, entry in projects.items() if entry.get("song_job_id") == song_job_id]
+    clips.sort(key=lambda clip: clip["project"][-15:], reverse=True)
+    return {"clips": clips}
+
+
+@app.post("/api/v1/atelier/musicvideo/{project}/audio")
+async def atelier_replace_audio(project: str, request: AtelierAudioRequest):
+    """Put another song (normally a voice swap of the clip's song) into a finished Atelier clip."""
+    song_dir = await _song_dir(str(request.song_job_id))
+    try:
+        return await atelier.replace_audio(settings.atelier_base_url, project, song_dir)
+    except atelier.AtelierError as exc:
+        raise _atelier_error(exc) from exc
 
 
 @app.get("/api/v1/atelier/musicvideo/{project}")

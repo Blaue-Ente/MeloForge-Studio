@@ -43,6 +43,8 @@ async def _call(method: str, url: str, *, json: dict | None = None, timeout: flo
         body = {"detail": response.text[:300]}
     if response.status_code >= 400:
         detail = body.get("detail") or body.get("error") if isinstance(body, dict) else body
+        if isinstance(detail, dict):  # Atelier's {"error": {"code", "message", "status"}}
+            detail = detail.get("message") or detail.get("code")
         raise AtelierError(str(detail or f"Atelier върна {response.status_code}"), response.status_code, body)
     return body if isinstance(body, dict) else {"data": body}
 
@@ -127,3 +129,23 @@ async def confirm(base_url: str, project: str) -> dict:
 
 async def status(base_url: str, project: str) -> dict:
     return await _call("GET", f"{_base(base_url)}/api/musicvideo/{quote(project, safe='')}")
+
+
+async def publish_start(base_url: str, body: dict) -> dict:
+    """Start Atelier's background publish job (folder with formats, subtitles, captions, thumbnail)."""
+    return await _call("POST", _base(base_url) + "/api/publish/jobs", json=body)
+
+
+async def publish_status(base_url: str, job_id: str) -> dict:
+    return await _call("GET", f"{_base(base_url)}/api/publish/jobs/{quote(job_id, safe='')}")
+
+
+async def publish_open(base_url: str, folder: str) -> dict:
+    """Atelier opens the folder in Explorer; it refuses anything outside its publish root."""
+    return await _call("POST", _base(base_url) + "/api/publish/open", json={"folder": folder})
+
+
+async def replace_audio(base_url: str, project: str, song_dir: str) -> dict:
+    """Re-mux a finished clip with another song of the same length; Atelier republishes it in the background."""
+    return await _call("POST", f"{_base(base_url)}/api/musicvideo/{quote(project, safe='')}/audio",
+                       json={"song_dir": song_dir}, timeout=120)
