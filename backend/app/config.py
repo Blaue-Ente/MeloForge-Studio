@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     primary_cloud_provider: str = "openrouter"
     # Which video service a new clip uses: auto = Modal LTX when it is enabled, else Novita.
     video_provider: Literal["auto", "novita", "modal"] = "auto"
+    # Who writes song texts: auto = routing by mode and price, or one fixed provider.
+    lyrics_provider: Literal["auto", "ollama", "openrouter", "novita", "nvidia", "huggingface", "custom"] = "auto"
 
     # LTX video on a private Modal GPU. Cost is per second of finished video (GPU time estimate).
     modal_video_enabled: bool = False

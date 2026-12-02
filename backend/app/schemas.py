@@ -177,6 +177,11 @@ class RuntimeSettingsUpdate(BaseModel):
     video_provider: Literal["auto", "novita", "modal"] | None = None
 
 
+class EngineChoice(BaseModel):
+    task: Literal["lyrics", "music", "video"]
+    choice: str = Field(min_length=1, max_length=200)  # "auto" or "provider|model" from GET /api/v1/engines
+
+
 class StudioDraftRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=1200)
     genre: str = Field(default="", max_length=80)

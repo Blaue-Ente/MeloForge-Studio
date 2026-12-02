@@ -8,7 +8,7 @@ from typing import Any
 from app.config import Settings
 
 _ALLOWED_FIELDS = {"default_mode", "max_task_budget_usd", "allow_cloud_fallback", "atelier_base_url",
-                   "primary_cloud_provider", "video_provider"}
+                   "primary_cloud_provider", "video_provider", "lyrics_provider"}
 _PROVIDER_FIELDS = {
     "openrouter": {"openrouter_model", "openrouter_input_usd_per_1m", "openrouter_output_usd_per_1m"},
     "novita": {"novita_model", "novita_input_usd_per_1m", "novita_output_usd_per_1m", "novita_video_cost_per_second_usd", "novita_video_model"},
@@ -67,6 +67,7 @@ def public_runtime_preferences(settings: Settings) -> dict[str, Any]:
         "atelier_base_url": settings.atelier_base_url,
         "primary_cloud_provider": settings.primary_cloud_provider,
         "video_provider": settings.video_provider,
+        "lyrics_provider": settings.lyrics_provider,
         # What the video page can offer (no keys, only whether each service is set up).
         "video_providers": {
             "novita": bool(settings.novita_api_key),
