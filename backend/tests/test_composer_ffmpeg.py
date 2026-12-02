@@ -90,6 +90,14 @@ def _frame_means(ffmpeg, video, *, crop="iw:ih:0:0"):
     return [sum(raw[i:i + 64]) / 64 for i in range(0, len(raw) - 63, 64)]
 
 
+def _frame_peaks(ffmpeg, video, *, crop):
+    """Brightest pixel of every frame (of the crop), from a 128x24 grey decode: finds thin white text."""
+    raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(video), "-vf", f"crop={crop},scale=128:24,format=gray",
+                          "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    size = 128 * 24
+    return [max(raw[i:i + size]) for i in range(0, len(raw) - size + 1, size)]
+
+
 def test_looped_scene_has_no_jump_at_the_seam(monkeypatch, tmp_path):
     ffmpeg, ffprobe = _tools()
     # The scene brightens steadily for 4 s: repeating it with a hard cut jumps from bright back to dark.
@@ -118,3 +126,22 @@ def test_crossfade_length_follows_the_scene():
     assert composer.crossfade_seconds(2.0) == 0.5
     assert composer.crossfade_seconds(5.0) == 1.0
     assert composer.crossfade_seconds(10.0) == 1.0
+
+
+def test_loop_burns_the_sung_line_at_its_time(monkeypatch, tmp_path):
+    ffmpeg, _ffprobe = _tools()
+    audio, video = _sources(ffmpeg, tmp_path, song_seconds=4, scene_filter="color=c=black:s=64x64:r=30:d=3")
+    result, output = _compose(ffmpeg, tmp_path, monkeypatch, audio, video, lyrics="Тест", show_lyrics=True,
+                              timing=[{"start": 1.5, "end": 3.0, "text": 'Тест: "а" \'б\''}])
+    bottom = _frame_peaks(ffmpeg, output, crop="iw:ih/3:0:2*ih/3")
+    assert bottom[9] < 40 and bottom[60] > 100, f"text peak at 0.3 s {bottom[9]}, at 2.0 s {bottom[60]}"
+    assert result["lyrics_on_screen"] is True
+
+
+def test_loop_without_text_draws_none(monkeypatch, tmp_path):
+    ffmpeg, _ffprobe = _tools()
+    audio, video = _sources(ffmpeg, tmp_path, song_seconds=4, scene_filter="color=c=black:s=64x64:r=30:d=3")
+    result, output = _compose(ffmpeg, tmp_path, monkeypatch, audio, video, lyrics="Тест", show_lyrics=False,
+                              timing=[{"start": 1.5, "end": 3.0, "text": "Тест"}])
+    assert max(_frame_peaks(ffmpeg, output, crop="iw:ih/3:0:2*ih/3")) < 40
+    assert result["lyrics_on_screen"] is False

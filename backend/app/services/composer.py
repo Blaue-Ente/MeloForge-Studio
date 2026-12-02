@@ -11,6 +11,7 @@ import httpx
 
 from app.services import jobs
 from app.services.mastering import probe_duration
+from app.services.visualizer import lyric_chains, lyric_timeline, timed_lyric_timeline
 
 _FORMATS = {"16x9": (1280, 720), "9x16": (720, 1280)}
 _MAX_DOWNLOAD_BYTES = 1_000_000_000
@@ -104,6 +105,8 @@ def compose_song_video(
     ace_step_api_key: str,
     local_audio: Path | None = None,
     local_video: Path | None = None,
+    show_lyrics: bool = False,
+    timing: list[dict] | None = None,
 ) -> dict:
     if local_video is None or not local_video.is_file():
         local_video = None
@@ -133,13 +136,24 @@ def compose_song_video(
             pass
         unit = temp / "loop-unit.mp4"
         loop_source = unit if _loop_unit(ffmpeg, video_file, unit) else video_file
+        timeline: list[tuple[float, float, str]] = []
+        if show_lyrics:
+            # Sung times when known; otherwise the lines spread over the song, as in the visualizer.
+            timeline = timed_lyric_timeline(timing, duration_seconds) if timing else []
+            timeline = timeline or lyric_timeline(lyrics, duration_seconds)
         for aspect, (width, height) in _FORMATS.items():
             output = output_path(job_id, aspect)
-            filter_graph = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+            workdir = temp / f"text-{aspect}"
+            workdir.mkdir()
+            chains = [f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1[base]"]
+            lines, last = lyric_chains(workdir=workdir, width=width, height=height, timeline=timeline, last="base")
+            chains += [*lines, f"[{last}]format=yuv420p[vout]"]
+            script = workdir / "graph.txt"
+            script.write_text(";\n".join(chains), encoding="utf-8", newline="\n")
             command = [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", str(loop_source),
-                "-i", str(audio_file), "-t", str(duration_seconds), "-map", "0:v:0", "-map", "1:a:0",
-                "-vf", filter_graph, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                "-i", str(audio_file), "-t", str(duration_seconds), "-filter_complex_script", str(script),
+                "-map", "[vout]", "-map", "1:a:0", "-r", str(_FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(output),
             ]
             creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -160,4 +174,5 @@ def compose_song_video(
         "formats": list(_FORMATS.keys()),
         "duration_seconds": duration_seconds,
         "lyrics_available": bool(lyrics.strip()),
+        "lyrics_on_screen": bool(timeline),
     }
