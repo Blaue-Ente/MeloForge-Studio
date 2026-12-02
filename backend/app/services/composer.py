@@ -59,6 +59,39 @@ def lyrics_path(job_id: str) -> Path:
     return jobs.ROOT / "media" / job_id / "lyrics.txt"
 
 
+_FPS = 30
+_RUN_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def crossfade_seconds(scene: float) -> float:
+    """How much of the scene's end is blended into its start: a quarter of it, at most 1 s.
+    Scenes under 2 s are too short to blend without a visible ghost; they loop with a cut."""
+    return 0.0 if scene < 2 else min(1.0, scene / 4)
+
+
+def _loop_unit(ffmpeg: str, scene: Path, target: Path) -> bool:
+    """One repeatable piece of the scene: its last X s fade into its first X s, so the piece ends on
+    the frame it starts with and repeating it shows no cut. False when the scene is too short or
+    unreadable; the caller then loops the scene as it is."""
+    try:
+        length = probe_duration(scene)
+    except Exception:
+        return False
+    fade = crossfade_seconds(length)
+    if not fade:
+        return False
+    graph = (f"[0:v]fps={_FPS},settb=AVTB,format=yuv420p,split[tail][head];"
+             f"[tail]trim=start={fade:.3f}:end={length:.3f},setpts=PTS-STARTPTS[body];"
+             f"[head]trim=start=0:end={fade:.3f},setpts=PTS-STARTPTS[start];"
+             f"[body][start]xfade=transition=fade:duration={fade:.3f}:offset={length - 2 * fade:.3f}[unit]")
+    completed = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(scene), "-filter_complex", graph, "-map", "[unit]",
+         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(target)],
+        check=False, capture_output=True, text=True, timeout=600, creationflags=_RUN_FLAGS,
+    )
+    return completed.returncode == 0 and target.is_file()
+
+
 def compose_song_video(
     job_id: str,
     *,
@@ -98,11 +131,13 @@ def compose_song_video(
             duration_seconds = max(1, round(probe_duration(audio_file), 2))  # type: ignore[assignment]
         except Exception:
             pass
+        unit = temp / "loop-unit.mp4"
+        loop_source = unit if _loop_unit(ffmpeg, video_file, unit) else video_file
         for aspect, (width, height) in _FORMATS.items():
             output = output_path(job_id, aspect)
             filter_graph = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
             command = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", str(video_file),
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", str(loop_source),
                 "-i", str(audio_file), "-t", str(duration_seconds), "-map", "0:v:0", "-map", "1:a:0",
                 "-vf", filter_graph, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(output),
