@@ -82,3 +82,55 @@ def test_local_model_is_unloaded_after_the_note(monkeypatch):
     monkeypatch.setattr(main, "create_chat_completion", complete)
     asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
     assert unloaded == [main.settings.local_llm_base_url]
+
+
+def test_clean_note_edge_cases():
+    no_stop = "дълга " * 100
+    out = clean_note(no_stop)
+    assert len(out) <= 400 and out.endswith("…") and not out.endswith(" …")
+    long_second = "Нощ. " + "много дълго изречение без точка " * 14
+    assert len(clean_note(long_second)) > 200
+    assert clean_note("„Бележка: Топла светлина.“") == "Топла светлина."
+    assert clean_note("„Кръчма“ в нощта.") == "„Кръчма“ в нощта."
+    assert clean_note("Кръчма в нощ. Топла светли", truncated=True) == "Кръчма в нощ."
+
+
+def _note_setup(monkeypatch, answers, kind="cloud"):
+    song = SimpleNamespace(payload={"title": "T", "lyrics": "ла"}, result={})
+    monkeypatch.setattr(main.jobs, "get", lambda job_id: song)
+    monkeypatch.setattr(main.settings, "lyrics_provider", "auto")
+    monkeypatch.setattr(main.local_llm, "auto_enable", lambda _settings: None)
+    monkeypatch.setattr(main, "choose_provider", lambda request, _s: (SimpleNamespace(name="x", model="m", kind=kind, input_usd_per_1m=0.1, output_usd_per_1m=0.4), {"estimated_cost_usd": 0.0001}))
+    calls = []
+
+    async def complete(selected, messages, max_tokens):
+        calls.append(max_tokens)
+        answer = answers[len(calls) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(main, "create_chat_completion", complete)
+    return calls
+
+
+def test_empty_cloud_answer_is_retried_once_with_more_room(monkeypatch):
+    calls = _note_setup(monkeypatch, [{"content": "", "finish_reason": "length"}, {"content": "Топла светлина.", "finish_reason": "stop"}])
+    result = asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
+    assert calls == [200, 400] and result["notes"] == "Топла светлина."
+
+
+def test_cut_off_answer_ends_at_a_sentence(monkeypatch):
+    _note_setup(monkeypatch, [{"content": "Кръчма в нощ. Топла светли", "finish_reason": "length"}])
+    assert asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))["notes"] == "Кръчма в нощ."
+
+
+def test_modal_budget_and_odd_errors_give_clear_messages(monkeypatch):
+    _note_setup(monkeypatch, [main.modal_budget.BudgetExceeded(31.0, 30.0, 29.5)])
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
+    assert exc.value.status_code == 402 and "Modal" in exc.value.detail["message"]
+    _note_setup(monkeypatch, [ValueError("Provider returned no choices")])
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
+    assert exc.value.status_code == 502 and exc.value.detail["code"] == "provider_error"

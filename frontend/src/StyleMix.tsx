@@ -28,6 +28,14 @@ export function useStyleMix(main: string, value: StyleMixValue): StyleMixResult 
   return result;
 }
 
+// The same voice tags the backend adds (style_mix.py), for when the style-mix call failed.
+export function fallbackVocalTags(duet: boolean, choir: Choir): string[] {
+  return [...(duet ? ["male and female duet vocals"] : []), ...(choir === "backing" ? ["choir backing vocals"] : choir === "chorus" ? ["choir in chorus"] : [])];
+}
+
+// Middle of the blended tempo range, used only when a second style is mixed in.
+export const blendBpm = (result: StyleMixResult | null) => (result ? Math.round((result.bpm[0] + result.bpm[1]) / 2) : null);
+
 // Song prompt: the style tags plus the chosen voice tags. The person's voice choice wins: a gendered voice tag
 // in the style text ("female lead vocal") is dropped, and with a duet every single-voice tag is dropped.
 export function withVoices(style: string, tags: string[], duet = false): string {

@@ -64,3 +64,19 @@ def test_duet_drops_single_lead_vocal_tags():
 def test_second_style_never_adds_its_own_voice():
     r = blend_styles(GENRES["balkan"], GENRES["rock"], 0.5)
     assert "passionate vocal" in r["caption"] and "powerful vocal" not in r["caption"]
+
+
+def test_mood_never_repeats_a_word():
+    assert blend_styles(GENRES["dance"], GENRES["rock"], 0.3)["mood"] == "euphoric, energetic, raw"
+
+
+def test_no_three_slider_steps_in_a_row_give_the_same_caption():
+    captions = [blend_styles(GENRES["balkan"], GENRES["synthwave"], step / 100)["caption"] for step in range(10, 55, 5)]
+    assert all(len({captions[i], captions[i + 1], captions[i + 2]}) > 1 for i in range(len(captions) - 2))
+
+
+def test_unknown_genres_get_the_bulgarian_404():
+    for request in (StyleMixRequest(main="nope"), StyleMixRequest(main="pop", second="nope")):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(main.music_style_mix(request))
+        assert exc.value.status_code == 404 and exc.value.detail == "Непознат жанр."
