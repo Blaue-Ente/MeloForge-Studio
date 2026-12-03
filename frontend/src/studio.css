@@ -99,3 +99,5 @@
 .style-mix-share{display:flex;align-items:center;gap:6px}.style-mix-share input[type=range]{width:140px;accent-color:#6fe3ff}.style-mix-share b{min-width:38px;color:#edf4fb}
 .style-mix-check{display:inline-flex;align-items:center;gap:7px;color:#c8d5e4;font-size:13px}
 .style-mix-hint{color:#8aa0b5;font-size:12px;margin:2px 0 0}
+.director-notes{display:grid;gap:6px}.director-notes-head{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#c8d5e4;font-size:13px}.director-notes-head em{color:#8aa0b5;font-style:normal;font-size:12px;margin-left:6px}
+.director-notes textarea{width:100%;min-height:80px;padding:10px;border:1px solid #2b4054;border-radius:10px;background:#09131e;color:#edf4fb;font:inherit;resize:vertical}
