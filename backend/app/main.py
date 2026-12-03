@@ -671,23 +671,33 @@ async def music_director_note(request: DirectorNoteRequest):
     lyrics = (song.result or {}).get("lyrics") or payload.get("lyrics") or ""
     messages = director_note_messages(lyrics=lyrics, title=payload.get("title", ""), genre=payload.get("genre", ""),
                                       mood=payload.get("mood", ""), kind=request.kind, mode=request.mode)
+    await asyncio.to_thread(local_llm.auto_enable, settings)
     provider = request.provider or (settings.lyrics_provider if settings.lyrics_provider != "auto" else None)
     chat_request = ChatRequest(messages=messages, provider=provider, max_output_tokens=200)
+    selected = None
     try:
         selected, decision = choose_provider(chat_request, settings)
+        cost = decision.get("estimated_cost_usd") or 0.0
         result = await create_chat_completion(selected, messages, chat_request.max_output_tokens)
+        if not (result.get("content") or "").strip() and selected.kind == "cloud":
+            # A reasoning model can spend the whole small budget thinking: one retry with twice the room.
+            retry_tokens = chat_request.max_output_tokens * 2
+            cost += estimate_cost(selected, 0, retry_tokens) or 0.0
+            result = await create_chat_completion(selected, messages, retry_tokens)
     except RoutingError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
-    except httpx.HTTPError as exc:
-        logger.error("Director note failed (%s)", type(exc).__name__)
-        raise HTTPException(502, "AI доставчикът не отговори. Опитай пак.") from exc
-    if selected.kind == "local":  # free the VRAM for local image generation right after
-        await asyncio.to_thread(local_llm.unload_all, settings.local_llm_base_url)
-    notes = clean_note(result.get("content") or "")
+    except modal_budget.BudgetExceeded as exc:
+        raise HTTPException(402, {"code": "modal_budget", "message": f"{exc} Бележката не е написана; избери друг AI модел или напиши бележката сам."}) from exc
+    except Exception as exc:
+        logger.error("Director note failed (%s: %s)", type(exc).__name__, str(exc)[:300])
+        raise HTTPException(502, {"code": "provider_error", "message": "AI доставчикът не върна бележка. Опитай пак след малко или избери друг модел."}) from exc
+    finally:
+        if selected is not None and selected.kind == "local":  # free the VRAM for local image generation
+            await asyncio.to_thread(local_llm.unload_all, settings.local_llm_base_url)
+    notes = clean_note(result.get("content") or "", truncated=result.get("finish_reason") == "length")
     if not notes:
-        raise HTTPException(502, "AI не върна бележка. Опитай пак.")
-    return {"notes": notes, "provider": selected.name, "model": selected.model,
-            "estimated_cost_usd": decision.get("estimated_cost_usd") or 0.0}
+        raise HTTPException(502, {"code": "empty_note", "message": f"Моделът {selected.model} не върна бележка. Опитай пак или избери друг модел."})
+    return {"notes": notes, "provider": selected.name, "model": selected.model, "estimated_cost_usd": cost}
 
 
 @app.post("/api/v1/music/trends")

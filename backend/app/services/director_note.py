@@ -34,13 +34,30 @@ def director_note_messages(*, lyrics: str, title: str, genre: str, mood: str, ki
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def clean_note(text: str, limit: int = 400) -> str:
-    """Strip markdown, labels and wrapping quotes; cut at the last sentence end within `limit`."""
-    note = re.sub(r"[*_#`]+", "", text or "").strip()
-    note = _LABEL.sub("", note).strip().strip(_QUOTES).strip()
-    note = re.sub(r"\s+", " ", note)
+def _last_sentence_end(text: str) -> int:
+    return max(text.rfind(mark) for mark in ".!?…")
+
+
+def clean_note(text: str, limit: int = 400, truncated: bool = False) -> str:
+    """Strip markdown, wrapping quotes and labels; keep it within `limit` characters.
+
+    A note that runs over is cut at a sentence end in its second half, else at a word with "…".
+    `truncated` (the model hit its token cap) drops the unfinished last sentence.
+    """
+    note = re.sub(r"\s+", " ", re.sub(r"[*_#`]+", "", text or "")).strip()
+    # Quotes around the whole answer only: a quoted word at the start ("„Кръчма“ в нощта.") stays.
+    if len(note) > 1 and note[0] in _QUOTES and note[-1] in _QUOTES:
+        note = note[1:-1].strip()
+    note = _LABEL.sub("", note).strip()
+    if truncated:
+        end = _last_sentence_end(note)
+        if end > 0:
+            note = note[: end + 1]
     if len(note) <= limit:
         return note
     cut = note[:limit]
-    end = max(cut.rfind(mark) for mark in ".!?")
-    return cut[: end + 1] if end > 0 else cut.rstrip() + "…"
+    end = _last_sentence_end(cut)
+    if end >= limit // 2:
+        return cut[: end + 1]
+    words = cut[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:—-")
+    return words + "…"
