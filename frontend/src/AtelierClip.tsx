@@ -4,7 +4,8 @@ import { PublishPanel } from "./PublishPanel";
 
 type Estimate = { known?: boolean; amount_usd?: number; fits_budget?: boolean; breakdown?: { item?: string; label?: string; model?: string; count?: number; usd?: number; amount_usd?: number }[]; downgraded_to_stills?: unknown[] };
 export type AtelierProject = { project: string; title?: string; status: string; stage?: string; pct?: number; spent_usd?: number; estimate?: Estimate; warnings?: string[]; error?: string | null; outputs?: { video?: string; publish_folder?: string }; package?: { stems: boolean } };
-export type AtelierBody = { mode: "stills" | "mixed" | "video" | "lyrics"; aspect: "16x9" | "9x16"; lyrics_on_screen: boolean; local_only: boolean; budget_usd: number; notes: string; video_provider?: string; video_model?: string };
+export type AtelierBody = { mode: "stills" | "mixed" | "video" | "lyrics"; aspect: "16x9" | "9x16"; lyrics_on_screen: boolean; local_only: boolean; budget_usd: number; notes: string; video_provider?: string; video_model?: string; sing_mode?: SingMode; singer_id?: string; lipsync_model?: string };
+export type SingMode = "mixed" | "singing" | "story";
 export type AtelierClipState = ReturnType<typeof useAtelierClip>;
 
 const ACTIVE = ["running", "queued"];

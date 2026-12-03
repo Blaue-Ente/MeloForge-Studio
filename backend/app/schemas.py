@@ -165,6 +165,12 @@ class AtelierVideoRequest(BaseModel):
     # The list comes from Atelier (/api/v1/atelier/video-models); fal <-> novita back each other up, Modal has no backup.
     video_provider: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,40}$")
     video_model: str | None = Field(default=None, max_length=120)
+    # Singing close-ups (lip-sync): mixed = some sung lines, singing = every sung line, story = none.
+    sing_mode: Literal["mixed", "singing", "story"] = "mixed"
+    # A singer from Atelier's library (/api/v1/atelier/singers): one face in every singing shot.
+    singer_id: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,80}$")
+    # Atelier's lip-sync model id (/api/v1/atelier/lipsync-models); None = no singing shots.
+    lipsync_model: str | None = Field(default=None, max_length=80)
 
 
 class LyricsEdit(BaseModel):

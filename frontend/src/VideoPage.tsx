@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Cloud, Layers3, ShieldCheck, Trash2, Wand2, WandSparkles } from "lucide-react";
-import { AtelierClipResult, AtelierOffline, useAtelierClip, type AtelierBody } from "./AtelierClip";
+import { AtelierClipResult, AtelierOffline, useAtelierClip, type AtelierBody, type SingMode } from "./AtelierClip";
 import { ModelSelect, useEngines } from "./Engines";
 import { JobProgress, type Progress } from "./JobProgress";
 import { useVideoModels } from "./videoModels";
@@ -12,6 +12,8 @@ type VideoJob = { id: string; kind: string; status: string; quote_usd: number; p
 type MediaJob = { id: string; kind: string; status: string; progress?: Progress; payload: { song_job_id: string; video_job_id: string }; result?: { formats?: string[]; duration_seconds?: number; lyrics_available?: boolean } | null; error?: string | null };
 type Kind = "lyrics" | "visualizer" | "loop" | "atelier";
 type Aspect = "16x9" | "9x16";
+type Singer = { id: string; name: string; voice: string; has_refs: boolean };
+type LipModel = { id: string; name: string; available: boolean; example_5s_usd: number; why_not?: string | null };
 type ClipModel = { provider: string; model: string; label: string; usd_per_second: number | null; default: boolean; note: string };
 
 const KINDS: [Kind, string][] = [["lyrics", "Текстов клип (безплатно)"], ["visualizer", "Визуализация (безплатно)"], ["loop", "Кратка сцена в цикъл"], ["atelier", "Клип в Atelier"]];
@@ -68,6 +70,12 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
   const [clipModels, setClipModels] = useState<ClipModel[] | null>(null);
   const [clipModelsError, setClipModelsError] = useState("");
   const [clipModel, setClipModel] = useState("");
+  // Singing close-ups: Atelier's lip-sync models and its singer library (one face in every singing shot).
+  const [lipModels, setLipModels] = useState<LipModel[] | null | undefined>(undefined); // undefined: loading, null: Atelier down
+  const [lipModel, setLipModel] = useState("");
+  const [singMode, setSingMode] = useState<SingMode>("mixed");
+  const [singers, setSingers] = useState<Singer[]>([]);
+  const [singerId, setSingerId] = useState("");
 
   // Visualizer.
   const [vizStyle, setVizStyle] = useState("spectrum"); const [vizPalette, setVizPalette] = useState("neon"); const [vizLyrics, setVizLyrics] = useState(false);
@@ -120,12 +128,12 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
   // the ones on screen. The model picker filling in its default is not a change.
   const lastAtelier = useRef<[string, string] | null>(null);
   useEffect(() => {
-    const settings = JSON.stringify([mode, localOnly, onScreen, aspect, budget, notes]);
+    const settings = JSON.stringify([mode, localOnly, onScreen, aspect, budget, notes, lipModel, singMode, singerId]);
     const previous = lastAtelier.current;
     lastAtelier.current = [settings, clipModel];
     if (!previous || (previous[0] === settings && (previous[1] === clipModel || previous[1] === ""))) return;
     atelierClip.reset();
-  }, [mode, localOnly, onScreen, aspect, budget, notes, clipModel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, localOnly, onScreen, aspect, budget, notes, clipModel, lipModel, singMode, singerId]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastLyrics = useRef<string | null>(null);
   useEffect(() => {
     const settings = JSON.stringify([lyricsLocal, aspect, budget, notes]);
@@ -147,6 +155,20 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
       setClipModels(models);
       setClipModel((current) => (models.some((m) => `${m.provider}|${m.model}` === current) ? current : (() => { const m = models.find((item) => item.default) || models[0]; return m ? `${m.provider}|${m.model}` : ""; })()));
     }).catch(() => { if (alive) { setClipModels(null); setClipModelsError("Atelier не работи."); } });
+    void fetch("/api/v1/atelier/lipsync-models").then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!alive) return;
+      const models: LipModel[] = response.ok ? (data.models || []).filter((m: LipModel) => m.available) : [];
+      setLipModels(response.ok ? models : null);
+      setLipModel((current) => (models.some((m) => m.id === current) ? current : ""));
+    }).catch(() => { if (alive) setLipModels(null); });
+    void fetch("/api/v1/atelier/singers").then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!alive) return;
+      const list: Singer[] = response.ok ? data.singers || [] : [];
+      setSingers(list);
+      setSingerId((current) => (list.some((s) => s.id === current) ? current : ""));
+    }).catch(() => { if (alive) setSingers([]); });
     return () => { alive = false; };
   }, [kind, atelierClip.online]);
 
@@ -167,9 +189,11 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
   }, [job, mediaJob, vizJob]);
 
   const showClipModel = kind === "atelier" && mode !== "stills" && !localOnly;
+  const showSinging = kind === "atelier" && !localOnly;
   function atelierBody(override: Partial<AtelierBody> = {}): AtelierBody {
     const [video_provider, video_model] = clipModel.split("|");
-    return { mode, aspect, lyrics_on_screen: onScreen, local_only: localOnly, budget_usd: budget, notes, ...(showClipModel && video_model ? { video_provider, video_model } : {}), ...override };
+    const singing = showSinging && lipModel ? { lipsync_model: lipModel, sing_mode: singMode, ...(singerId ? { singer_id: singerId } : {}) } : { sing_mode: "story" as SingMode };
+    return { mode, aspect, lyrics_on_screen: onScreen, local_only: localOnly, budget_usd: budget, notes, ...(showClipModel && video_model ? { video_provider, video_model } : {}), ...singing, ...override };
   }
   const lyricsBody = (): AtelierBody => ({ mode: "lyrics", aspect, lyrics_on_screen: true, local_only: lyricsLocal, budget_usd: budget, notes });
 
@@ -280,6 +304,10 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
           <label>Режим<select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}><option value="stills">Кадри с движение (най-евтино)</option><option value="mixed">Смесен: кадри + AI видео в припевите</option><option value="video">Само AI видео (най-скъпо)</option></select></label>
           {showClipModel && <label>AI видео <span>модел · доставчик · цена</span>{clipModels ? <select value={clipModel} onChange={(event) => setClipModel(event.target.value)}>{clipModels.length === 0 && <option value="">Няма видео модел с ключ в Atelier</option>}{clipModels.map((m) => <option key={`${m.provider}|${m.model}`} value={`${m.provider}|${m.model}`}>{m.label} · {m.usd_per_second == null ? "цена неизвестна" : `~$${(m.usd_per_second * 5).toFixed(2)} за 5 s`}</option>)}</select> : <select disabled><option>{clipModelsError || "Зареждам моделите…"}</option></select>}</label>}
           {showClipModel && clipModels?.find((m) => `${m.provider}|${m.model}` === clipModel)?.note && <p className="inline-notice">{clipModels.find((m) => `${m.provider}|${m.model}` === clipModel)?.note}</p>}
+          {showSinging && <label>Пеещи кадри <span>движение на устата · цена за 5 s</span>{lipModels ? <select value={lipModel} onChange={(event) => { const id = event.target.value; setLipModel(id); if (id && singMode === "story") setSingMode("mixed"); }}><option value="">Без пеене</option>{lipModels.map((m) => <option key={m.id} value={m.id}>{m.name} · ~${m.example_5s_usd.toFixed(2)} за 5 s</option>)}</select> : <select disabled><option>{lipModels === null ? "Atelier не работи." : "Зареждам моделите…"}</option></select>}</label>}
+          {showSinging && lipModel && <label>Колко пеене<select value={singMode} onChange={(event) => setSingMode(event.target.value as SingMode)}><option value="mixed">Смесено: пеене в част от редовете, останалото история</option><option value="singing">Само пеене: пеещ кадър на всеки изпят ред</option><option value="story">Само история: без пеещи кадри</option></select></label>}
+          {showSinging && lipModel && <label>Певец <span>от библиотеката на Atelier</span><select value={singerId} onChange={(event) => setSingerId(event.target.value)}><option value="">Без постоянен певец</option>{singers.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.voice === "male" ? "мъжки глас" : "женски глас"}{s.has_refs ? "" : " · без портрети"}</option>)}</select></label>}
+          {showSinging && lipModel && singers.length === 0 && <p className="inline-notice">Няма певци: в Atelier → „Герои“ отбележи герой като певец/певица.</p>}
           <label className="checkline"><input type="checkbox" checked={localOnly} onChange={(event) => setLocalOnly(event.target.checked)} /> Само локално и безплатно (ComfyUI, без облак)</label>
           <label className="checkline"><input type="checkbox" checked={onScreen} onChange={(event) => setOnScreen(event.target.checked)} /> Текст на екрана</label>
           {!localOnly && <label>Таван на разхода <span>${budget.toFixed(2)}</span><input className="slider" type="range" min="0.1" max={Math.max(5, budget)} step="0.05" value={budget} onChange={(event) => setBudget(Number(event.target.value))} /></label>}

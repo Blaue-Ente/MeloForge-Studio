@@ -101,3 +101,35 @@ def test_clip_request_accepts_modal_ltx():
     assert request.video_provider == "modal-ltx"
     with pytest.raises(ValidationError):
         AtelierVideoRequest(song_job_id=uuid4(), video_provider="../etc")
+
+
+# ---------------------------------------------------------------- singers and singing modes
+
+def test_clip_request_carries_singer_and_sing_mode():
+    request = AtelierVideoRequest(song_job_id=uuid4(), sing_mode="singing", singer_id="mira",
+                                  lipsync_model="fal-ai/kling-video/lipsync/audio-to-video")
+    body = request.model_dump(exclude={"song_job_id"})
+    assert body["sing_mode"] == "singing" and body["singer_id"] == "mira"
+    assert body["lipsync_model"] == "fal-ai/kling-video/lipsync/audio-to-video"
+    assert AtelierVideoRequest(song_job_id=uuid4()).sing_mode == "mixed"
+    for bad in ({"sing_mode": "loud"}, {"singer_id": "../x"}):
+        with pytest.raises(ValidationError):
+            AtelierVideoRequest(song_job_id=uuid4(), **bad)
+
+
+@pytest.mark.parametrize("path,upstream,key", [("/api/v1/atelier/singers", "/api/singers", "singers"),
+                                               ("/api/v1/atelier/lipsync-models", "/api/lipsync/models", "models")])
+def test_singer_and_lipsync_lists_come_from_atelier(client, monkeypatch, path, upstream, key):
+    async def fake_call(method, url, **kw):
+        assert method == "GET" and url.split("?")[0].endswith(upstream)
+        return {key: [{"id": "x"}]}
+
+    monkeypatch.setattr(atelier, "_call", fake_call)
+    assert client.get(path).json()[key] == [{"id": "x"}]
+
+    async def down(*a, **k):
+        raise atelier.AtelierError("offline", 503)
+
+    monkeypatch.setattr(atelier, "_call", down)
+    reply = client.get(path)
+    assert reply.status_code == 503 and reply.json()["detail"] == "Atelier не работи."

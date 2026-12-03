@@ -114,6 +114,18 @@ async def video_models(base_url: str) -> list[dict]:
     return list(body.get("models") or [])
 
 
+async def singers(base_url: str) -> list[dict]:
+    """Atelier's singer library: characters marked as singers (one face in every singing shot)."""
+    body = await _call("GET", _base(base_url) + "/api/singers")
+    return list(body.get("singers") or [])
+
+
+async def lipsync_models(base_url: str) -> list[dict]:
+    """Atelier's lip-sync models, cheapest first, with availability and the price of 5 s."""
+    body = await _call("GET", _base(base_url) + "/api/lipsync/models")
+    return list(body.get("models") or [])
+
+
 def clip_url(base_url: str, project: str) -> str:
     """Link that opens one clip in Atelier's web UI."""
     return f"{_base(base_url)}/#clip={quote(project, safe='')}"
