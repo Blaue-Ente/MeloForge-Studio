@@ -5,6 +5,7 @@ Free and predictable: the same main style, second style and share always give th
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from app.services.trends import GenrePreset
@@ -22,8 +23,15 @@ def vocal_tags(duet: bool, choir: Choir) -> list[str]:
     return tags
 
 
+_SINGLE_VOICE = re.compile(r"\bvocal$", re.IGNORECASE)  # "clear lead vocal", "passionate vocal"
+
+
 def _tags(text: str) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _without_voice(tags: list[str]) -> list[str]:
+    return [tag for tag in tags if not _SINGLE_VOICE.search(tag)]
 
 
 def blend_styles(main: GenrePreset, second: GenrePreset | None, share: float,
@@ -32,11 +40,12 @@ def blend_styles(main: GenrePreset, second: GenrePreset | None, share: float,
     if second is not None and second.id == main.id:
         second = None
     share = min(0.5, max(0.1, share))
-    tags = _tags(main.caption)
+    # A duet replaces the preset's single lead voice; the second style never brings its own voice.
+    tags = _without_voice(_tags(main.caption)) if duet else _tags(main.caption)
     mood = main.mood
     low, high = main.bpm
     if second is not None:
-        second_tags = _tags(second.caption)
+        second_tags = _without_voice(_tags(second.caption))
         tags += second_tags[: round(len(second_tags) * share * 2)]
         tags.append(f"{_tags(main.caption)[0]} with {second_tags[0]} influences")
         low = round(main.bpm[0] * (1 - share) + second.bpm[0] * share)

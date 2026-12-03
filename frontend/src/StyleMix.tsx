@@ -28,10 +28,13 @@ export function useStyleMix(main: string, value: StyleMixValue): StyleMixResult 
   return result;
 }
 
-// Song prompt: the style text plus the voice tags it does not already contain.
-export function withVoices(style: string, tags: string[]): string {
-  const lower = style.toLowerCase();
-  return [style, ...tags.filter((tag) => !lower.includes(tag.toLowerCase()))].filter(Boolean).join(", ");
+// Song prompt: the style tags plus the chosen voice tags. The person's voice choice wins: a gendered voice tag
+// in the style text ("female lead vocal") is dropped, and with a duet every single-voice tag is dropped.
+export function withVoices(style: string, tags: string[], duet = false): string {
+  const single = duet ? /\bvocals?$/i : /\b(male|female|man|woman)\b.*\bvocals?$/i;
+  const parts = style.split(",").map((tag) => tag.trim()).filter((tag) => tag && !single.test(tag));
+  const have = new Set(parts.map((tag) => tag.toLowerCase()));
+  return [...parts, ...tags.filter((tag) => !have.has(tag.toLowerCase()))].join(", ");
 }
 
 export function StyleMixControls({ genres, main, value, onChange, showVoices = true }: { genres: GenreLike[]; main: string; value: StyleMixValue; onChange: (next: StyleMixValue) => void; showVoices?: boolean }) {

@@ -66,3 +66,19 @@ def test_route_reports_empty_answer(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
     assert exc.value.status_code == 502
+
+
+def test_local_model_is_unloaded_after_the_note(monkeypatch):
+    song = SimpleNamespace(payload={"title": "T", "lyrics": "ла"}, result={})
+    monkeypatch.setattr(main.jobs, "get", lambda job_id: song)
+    monkeypatch.setattr(main.settings, "lyrics_provider", "auto")
+    monkeypatch.setattr(main, "choose_provider", lambda request, _s: (SimpleNamespace(name="ollama", model="gemma", kind="local"), {"estimated_cost_usd": 0}))
+    unloaded = []
+    monkeypatch.setattr(main.local_llm, "unload_all", lambda base_url: unloaded.append(base_url) or [])
+
+    async def complete(selected, messages, max_tokens):
+        return {"content": "Топла светлина."}
+
+    monkeypatch.setattr(main, "create_chat_completion", complete)
+    asyncio.run(main.music_director_note(DirectorNoteRequest(song_job_id="s", kind="lyrics")))
+    assert unloaded == [main.settings.local_llm_base_url]

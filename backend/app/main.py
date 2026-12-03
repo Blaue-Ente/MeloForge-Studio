@@ -681,6 +681,8 @@ async def music_director_note(request: DirectorNoteRequest):
     except httpx.HTTPError as exc:
         logger.error("Director note failed (%s)", type(exc).__name__)
         raise HTTPException(502, "AI доставчикът не отговори. Опитай пак.") from exc
+    if selected.kind == "local":  # free the VRAM for local image generation right after
+        await asyncio.to_thread(local_llm.unload_all, settings.local_llm_base_url)
     notes = clean_note(result.get("content") or "")
     if not notes:
         raise HTTPException(502, "AI не върна бележка. Опитай пак.")

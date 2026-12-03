@@ -52,3 +52,15 @@ def test_style_mix_route_mixes_and_rejects_unknown_genre():
     assert exc.value.status_code == 404
     with pytest.raises(HTTPException):
         asyncio.run(main.music_style_mix(StyleMixRequest(main="pop", second="nope")))
+
+
+def test_duet_drops_single_lead_vocal_tags():
+    r = blend_styles(GENRES["balkan"], GENRES["rock"], 0.5, duet=True)
+    assert "passionate vocal" not in r["caption"] and "powerful vocal" not in r["caption"]
+    assert r["caption"].endswith("male and female duet vocals")
+    assert "silky vocal harmonies" in blend_styles(GENRES["rnb"], None, 0.3, duet=True)["caption"]
+
+
+def test_second_style_never_adds_its_own_voice():
+    r = blend_styles(GENRES["balkan"], GENRES["rock"], 0.5)
+    assert "passionate vocal" in r["caption"] and "powerful vocal" not in r["caption"]

@@ -62,7 +62,14 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     // A duet or choir changes how the text is split, so a written text no longer fits.
     if (next.duet !== mix.duet || next.choir !== mix.choir) setLyrics("");
     if (next.duet) setSinger("male");
+    // The writer's style text was made for the old mix: drop it so the song uses the mix shown on screen.
+    if (next.second !== mix.second || next.share !== mix.share) setStyle("");
     setMix(next);
+  }
+
+  function chooseGenre(id: string) {
+    setGenreId(id); setStyle("");
+    if (mix.second === id) setMix({ ...mix, second: "", share: DEFAULT_MIX.share });
   }
 
   // Poll whichever job is running.
@@ -113,7 +120,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     const voiceTags = mix.duet ? blend?.vocal_tags || ["male and female duet vocals"] : [vocal, ...(blend?.vocal_tags || [])];
     try {
       const quote = await post<Job>("/api/v1/jobs/song/quote", {
-        title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: withVoices(style || styleText || "song", voiceTags), genre: genre?.label || "",
+        title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: withVoices(style || styleText || "song", voiceTags, mix.duet), genre: genre?.label || "",
         mood: moodText, language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming",
       });
       if (quote.quote_usd > 0) { setSong(quote); setStep(3); return; }  // paid engine: show the price and wait for a click
@@ -167,8 +174,8 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
         <p className="fast-hint">Напиши с няколко изречения: за кого е, какъв е поводът, какво да се случва в нея, имена и места. Може и кой я пее или представя.</p>
         <textarea className="fast-story" value={story} maxLength={1500} onChange={(event) => setStory(event.target.value)} placeholder="Например: Песен за рождения ден на баба Пенка от Враца. Тя прави най-хубавата баница и обича да танцува хоро. Пее я внукът ѝ Ники." />
         <p className="fast-label">Стил</p>
-        <div className="chip-row">{QUICK_GENRES.map((id) => genres.find((g) => g.id === id)).filter(Boolean).map((g) => <button key={g!.id} className={genreId === g!.id ? "chip active" : "chip"} onClick={() => setGenreId(g!.id)}>{g!.label}</button>)}
-          <select className="chip-select" value={QUICK_GENRES.includes(genreId) ? "" : genreId} onChange={(event) => event.target.value && setGenreId(event.target.value)}><option value="">Друг стил…</option>{genres.filter((g) => !QUICK_GENRES.includes(g.id)).map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select></div>
+        <div className="chip-row">{QUICK_GENRES.map((id) => genres.find((g) => g.id === id)).filter(Boolean).map((g) => <button key={g!.id} className={genreId === g!.id ? "chip active" : "chip"} onClick={() => chooseGenre(g!.id)}>{g!.label}</button>)}
+          <select className="chip-select" value={QUICK_GENRES.includes(genreId) ? "" : genreId} onChange={(event) => event.target.value && chooseGenre(event.target.value)}><option value="">Друг стил…</option>{genres.filter((g) => !QUICK_GENRES.includes(g.id)).map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select></div>
         <StyleMixControls genres={genres} main={genreId} value={mix} onChange={changeMix} />
         {(mix.second || mix.duet || mix.choir !== "none") && styleText && <p className="style-mix-hint">Звучене: {styleText}</p>}
         <p className="fast-label">Дължина</p>
