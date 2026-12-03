@@ -25,6 +25,7 @@ from app.schemas import (
     AtelierVideoRequest,
     ChatRequest,
     ComposeRequest,
+    DirectorNoteRequest,
     ElevenLabsImport,
     ElevenLabsKey,
     EngineChoice,
@@ -34,6 +35,7 @@ from app.schemas import (
     RuntimeSettingsUpdate,
     SongRequest,
     StudioDraftRequest,
+    StyleMixRequest,
     TrendRequest,
     VideoRequest,
     VisualizerRequest,
@@ -56,6 +58,7 @@ from app.services.ace_step import list_models as ace_step_models
 from app.services.ace_step import song_status as ace_step_song_status
 from app.services.ace_step import submit_song as ace_step_submit_song
 from app.services.composer import compose_song_video, lyrics_path, output_path
+from app.services.director_note import clean_note, director_note_messages
 from app.services.hardware import get_hardware_status, local_tool_status
 from app.services.lyrics import (
     clean_generated_lyrics,
@@ -81,6 +84,7 @@ from app.services.runtime_settings import (
 from app.services.secret_store import store_secret
 from app.services.song_package import PackageError, export_package
 from app.services.songs import finalize_song, finalize_voice_song, song_file
+from app.services.style_mix import blend_styles
 from app.services.trends import (
     GENRES,
     ChartTrack,
@@ -553,7 +557,7 @@ def local_llm_spec(model: str):
 async def draft_lyrics(request: LyricsDraftRequest):
     """Draft ACE-Step-tagged lyrics with the routed LLM (local first, budget-gated cloud)."""
     await asyncio.to_thread(local_llm.auto_enable, settings)
-    messages = lyrics_writer_messages(prompt=request.prompt, genre=request.genre, mood=request.mood, language=request.language, duration_seconds=request.duration_seconds, title=request.title, themes=request.themes, structure=request.structure, lyric_style=request.lyric_style, story=request.story)
+    messages = lyrics_writer_messages(prompt=request.prompt, genre=request.genre, mood=request.mood, language=request.language, duration_seconds=request.duration_seconds, title=request.title, themes=request.themes, structure=request.structure, lyric_style=request.lyric_style, story=request.story, duet=request.duet, choir=request.choir)
     # Song text quality matters and a cloud draft costs about a tenth of a cent: when a cloud model
     # is connected, lyrics use it even in local-first mode (unless a provider is picked explicitly).
     # Only a cloud model that can really be used (key, model, price) takes over; otherwise the
@@ -645,6 +649,45 @@ async def text_ai_use_local(model: str | None = Query(default=None, max_length=8
 @app.get("/api/v1/music/genres")
 async def music_genres():
     return {"genres": public_genres()}
+
+
+@app.post("/api/v1/music/style-mix")
+async def music_style_mix(request: StyleMixRequest):
+    """Main style with a share of a second one, plus duet and choir tags (computed, free)."""
+    main_genre = GENRES.get(request.main)
+    second = GENRES.get(request.second) if request.second else None
+    if not main_genre or (request.second and not second):
+        raise HTTPException(404, "Непознат жанр.")
+    return blend_styles(main_genre, second, request.share, request.duet, request.choir)
+
+
+@app.post("/api/v1/music/director-note")
+async def music_director_note(request: DirectorNoteRequest):
+    """A short Bulgarian note for the clip director, from the song's lyrics (one cheap text call)."""
+    song = jobs.get(request.song_job_id)
+    if not song:
+        raise HTTPException(404, "Песента не е намерена.")
+    payload = song.payload or {}
+    lyrics = (song.result or {}).get("lyrics") or payload.get("lyrics") or ""
+    messages = director_note_messages(lyrics=lyrics, title=payload.get("title", ""), genre=payload.get("genre", ""),
+                                      mood=payload.get("mood", ""), kind=request.kind, mode=request.mode)
+    provider = request.provider or (settings.lyrics_provider if settings.lyrics_provider != "auto" else None)
+    chat_request = ChatRequest(messages=messages, provider=provider, max_output_tokens=200)
+    try:
+        selected, decision = choose_provider(chat_request, settings)
+        result = await create_chat_completion(selected, messages, chat_request.max_output_tokens)
+    except RoutingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+    except httpx.HTTPError as exc:
+        logger.error("Director note failed (%s)", type(exc).__name__)
+        raise HTTPException(502, "AI доставчикът не отговори. Опитай пак.") from exc
+    if selected.kind == "local":  # free the VRAM for local image generation right after
+        await asyncio.to_thread(local_llm.unload_all, settings.local_llm_base_url)
+    notes = clean_note(result.get("content") or "")
+    if not notes:
+        raise HTTPException(502, "AI не върна бележка. Опитай пак.")
+    return {"notes": notes, "provider": selected.name, "model": selected.model,
+            "estimated_cost_usd": decision.get("estimated_cost_usd") or 0.0}
 
 
 @app.post("/api/v1/music/trends")

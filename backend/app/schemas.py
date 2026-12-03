@@ -66,6 +66,23 @@ class LyricsDraftRequest(BaseModel):
     lyric_style: str = Field(default="", max_length=600)
     # Free text from the person: what the song is about, for whom, who is singing.
     story: str = Field(default="", max_length=1500)
+    duet: bool = False
+    choir: Literal["none", "backing", "chorus"] = "none"
+
+
+class DirectorNoteRequest(BaseModel):
+    song_job_id: str = Field(min_length=1, max_length=64)
+    kind: Literal["lyrics", "atelier"]
+    mode: Literal["stills", "mixed", "video"] = "stills"
+    provider: ProviderName | None = None
+
+
+class StyleMixRequest(BaseModel):
+    main: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
+    second: str = Field(default="", max_length=40, pattern=r"^[a-z0-9_-]*$")
+    share: float = Field(default=0.3, ge=0.1, le=0.5)
+    duet: bool = False
+    choir: Literal["none", "backing", "chorus"] = "none"
 
 
 class TrendRequest(BaseModel):

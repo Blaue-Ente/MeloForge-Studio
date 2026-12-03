@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { VoiceStudio } from "./VoiceStudio";
 import { FastMode } from "./FastMode";
 import { EnginesPanel, EnginesStrip, ModelSelect, useEngines } from "./Engines";
 import { JobProgress, type Progress } from "./JobProgress";
 import { VideoPage } from "./VideoPage";
+import { DEFAULT_MIX, StyleMixControls, type StyleMixValue, useStyleMix } from "./StyleMix";
 import { VoiceIntoClip } from "./PublishPanel";
 import { useVideoModels } from "./videoModels";
 import { Clapperboard, Pencil, Trash2, Zap } from "lucide-react";
@@ -151,8 +152,18 @@ function MusicStudio({ apiOnline, onMakeClip }: { apiOnline: boolean; onMakeClip
     return () => window.clearTimeout(timer);
   }, [job]);
 
+  const [mix, setMix] = useState<StyleMixValue>(DEFAULT_MIX);
+  const mixTouched = useRef(false);
+  const blend = useStyleMix(genreId, mix);
+  // Once the person touches the mix, the style text follows it (they can still edit it afterwards).
+  useEffect(() => {
+    if (!blend || !mixTouched.current) return;
+    setPrompt(blend.caption); setMood(blend.mood);
+  }, [blend]);
+
   function chooseGenre(id: string) {
     setGenreId(id); setTrend(null); setTrendError(""); setAppliedBrief(null);
+    mixTouched.current = false; setMix(DEFAULT_MIX);
     const preset = genres.find((item) => item.id === id);
     if (preset) { setGenre(preset.caption.split(",")[0]); setMood(preset.mood); }
   }
@@ -179,7 +190,7 @@ function MusicStudio({ apiOnline, onMakeClip }: { apiOnline: boolean; onMakeClip
   async function draftLyrics() {
     setLyricsBusy(true); setLyricsNotice("");
     try {
-      const response = await fetch("/api/v1/music/lyrics", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, story, title, genre, mood, language, duration_seconds: duration, ...(llmProvider ? { provider: llmProvider } : {}), ...(appliedBrief ? { themes: appliedBrief.themes, structure: appliedBrief.structure, lyric_style: appliedBrief.lyric_style } : {}) }) });
+      const response = await fetch("/api/v1/music/lyrics", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, story, title, genre, mood, language, duration_seconds: duration, duet: mix.duet, choir: mix.choir, ...(llmProvider ? { provider: llmProvider } : {}), ...(appliedBrief ? { themes: appliedBrief.themes, structure: appliedBrief.structure, lyric_style: appliedBrief.lyric_style } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(errorText(data, "Текстът не беше генериран."));
       setLyrics(data.lyrics); setInstrumental(false); if (data.title && !title.trim()) setTitle(data.title);
@@ -236,6 +247,7 @@ function MusicStudio({ apiOnline, onMakeClip }: { apiOnline: boolean; onMakeClip
   </div><div className="panel composer"><details className="engine-settings" open={!readiness.ready}><summary>Настрой музикалния engine</summary><p>Инсталирай и стартирай ACE-Step 1.5 API. За локален адрес не се начислява API цена; отдалечен endpoint изисква зададена тарифа.</p><label>ACE-Step API адрес<input value={engineUrl} onChange={(event) => setEngineUrl(event.target.value)} placeholder="http://127.0.0.1:8001" /></label><label>Модел<select value={engineModel} onChange={(event) => setEngineModel(event.target.value)}>{readiness.models?.length ? readiness.models.map((name) => <option key={name} value={name}>{name}</option>) : <option value={engineModel}>{engineModel}</option>}</select></label><label>API ключ <span>по избор</span><input type="password" value={engineKey} onChange={(event) => setEngineKey(event.target.value)} autoComplete="new-password" placeholder="Ключ за private endpoint" /></label><label>Цена · USD / секунда<input type="number" min="0" step="0.001" value={engineRate} onChange={(event) => setEngineRate(Number(event.target.value))} /></label><label className="checkline"><input type="checkbox" checked={engineLm} onChange={(event) => setEngineLm(event.target.checked)} /> ACE-Step е стартиран с 5Hz LM (ACESTEP_INIT_LLM=true) — автоматичен текст и „thinking“</label><button className="primary-button" disabled={engineSaving || !engineUrl.trim() || !engineModel.trim()} onClick={() => void configureEngine()}>{engineSaving ? "Запазване…" : "Запази и провери връзката"}</button>{engineNotice && <p className="inline-notice" role="status">{engineNotice}</p>}</details>
     <div className="form-grid"><label>Заглавие<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} placeholder="По желание" /></label><label>Език на текста<select value={language} onChange={(event) => setLanguage(event.target.value as "bg" | "en")}><option value="bg">Български</option><option value="en">English</option></select></label></div>
     <div className="form-grid"><label>Жанр<select value={genreId} onChange={(event) => chooseGenre(event.target.value)}>{genres.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label>AI модел за текст и анализ<select value={llmProvider} onChange={(event) => setLlmProvider(event.target.value)}><option value="">Автоматично (по режим и бюджет)</option>{llmOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.model ? ` · ${item.model}` : ""}</option>)}</select></label></div>
+    <StyleMixControls genres={genres} main={genreId} value={mix} onChange={(next) => { mixTouched.current = true; setMix(next); }} />
     {textAi && !textAi.ready && <div className="fast-callout"><b>Няма свързан AI за текстове.</b><p>{textAi.local.running ? `На компютъра има Ollama (${textAi.local.suggested || textAi.local.models[0]}) — безплатно, но българският е по-слаб. За по-добър текст добави OpenRouter ключ (под 1 цент на текст) в „Настройки и AI модели“.` : "Стартирай Ollama или добави облачен ключ в „Настройки и AI модели“. Можеш и сам да напишеш текста."}</p>{textAi.local.running && <button className="secondary-button" onClick={() => void fetch("/api/v1/text-ai/local", { method: "POST" }).then((r) => r.json()).then(setTextAi)}>Ползвай локалния модел</button>}</div>}
     <div className="trend-box"><div className="trend-head"><b>Актуални тенденции · {genres.find((item) => item.id === genreId)?.label || genreId}</b><button className="secondary-button compact" disabled={!apiOnline || trendBusy} onClick={() => void analyzeTrends()}><Activity size={14} />{trendBusy ? "Анализирам…" : trend ? "Анализирай отново" : "Анализирай хитовете"}</button></div>
       {trendError && <p className="inline-notice error-text">{trendError}</p>}

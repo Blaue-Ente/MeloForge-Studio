@@ -85,3 +85,27 @@ def test_lyrics_prompt_includes_trend_brief():
 def test_freshness_note_flags_charts_full_of_old_hits():
     assert trends.freshness_notes({"released_last_year_pct": 4, "bpm_samples": 19})
     assert trends.freshness_notes({"released_last_year_pct": 60, "bpm_samples": 19}) == []
+
+
+def test_lyrics_prompt_asks_for_duet_and_choir_tags():
+    msgs = lyrics_writer_messages(prompt="p", genre="pop", mood="", language="bg", duration_seconds=90, duet=True, choir="chorus")
+    text = msgs[1]["content"]
+    assert "[Verse 1 - male]" in text and "[Verse 2 - female]" in text and "[Chorus - duet]" in text
+    assert "[Chorus - choir]" in text
+    backing = lyrics_writer_messages(prompt="p", genre="pop", mood="", language="bg", duration_seconds=90, choir="backing")[1]["content"]
+    assert "backing choir" in backing and "duet" not in backing
+    plain = lyrics_writer_messages(prompt="p", genre="pop", mood="", language="bg", duration_seconds=90)[1]["content"]
+    assert "duet" not in plain and "choir" not in plain
+
+
+def test_lyrics_route_passes_duet_and_choir(monkeypatch):
+    seen = {}
+
+    def choose(request, _settings):
+        seen["text"] = request.messages[1].content if hasattr(request.messages[1], "content") else request.messages[1]["content"]
+        raise main.RoutingError("stop", "stop", 409)
+
+    monkeypatch.setattr(main, "choose_provider", choose)
+    with pytest.raises(HTTPException):
+        asyncio.run(main.draft_lyrics(LyricsDraftRequest(prompt="лятна песен", duet=True, choir="backing")))
+    assert "[Chorus - duet]" in seen["text"] and "backing choir" in seen["text"]

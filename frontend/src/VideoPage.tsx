@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Clapperboard, Cloud, Layers3, ShieldCheck, Trash2, WandSparkles } from "lucide-react";
+import { Clapperboard, Cloud, Layers3, ShieldCheck, Trash2, Wand2, WandSparkles } from "lucide-react";
 import { AtelierClipResult, AtelierOffline, useAtelierClip, type AtelierBody } from "./AtelierClip";
 import { ModelSelect, useEngines } from "./Engines";
 import { JobProgress, type Progress } from "./JobProgress";
@@ -18,6 +18,34 @@ const KINDS: [Kind, string][] = [["lyrics", "Текстов клип (безпл
 const ACTIVE = ["queued", "running"];
 const errorOf = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 const detail = (data: { detail?: unknown }, fallback: string) => (typeof data.detail === "string" ? data.detail : fallback);
+
+// "Бележки към режисьора" plus "Напиши с AI": a text model reads the song's lyrics and writes a short note
+// fitting the clip kind and mode (one cheap text call, only on click; the person can edit the result).
+function DirectorNotes({ songId, kind, mode, notes, setNotes }: { songId: string; kind: "lyrics" | "atelier"; mode: "stills" | "mixed" | "video"; notes: string; setNotes: (value: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  async function write() {
+    setBusy(true); setMessage(""); setFailed(false);
+    try {
+      const response = await fetch("/api/v1/music/director-note", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ song_job_id: songId, kind, mode }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const info = (data as { detail?: unknown }).detail;
+        throw new Error(typeof info === "string" ? info : (info as { message?: string } | undefined)?.message || "Бележката не беше написана.");
+      }
+      setNotes(data.notes);
+      const cost = Number(data.estimated_cost_usd) || 0;
+      setMessage(`Написано от ${data.model}${cost ? ` · ~$${cost.toFixed(4)}` : " · безплатно"}. Можеш да я промениш.`);
+    } catch (caught) { setFailed(true); setMessage(caught instanceof Error ? caught.message : "Бележката не беше написана."); }
+    finally { setBusy(false); }
+  }
+  return <div className="director-notes">
+    <div className="director-notes-head"><span>Бележки към режисьора <em>по желание</em></span><button type="button" className="secondary-button compact" disabled={busy || !songId} onClick={() => void write()}><Wand2 size={14} />{busy ? "Пиша…" : "Напиши с AI"}</button></div>
+    <textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} aria-label="Бележки към режисьора" placeholder="напр. селска кръчма, зимна вечер, топла жълта светлина" />
+    {message && <p className={failed ? "inline-notice error-text" : "inline-notice"} role={failed ? "alert" : "status"}>{message}</p>}
+  </div>;
+}
 
 // One form for every kind of clip: song, kind and format on top, then only the fields of that kind.
 export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boolean; checks: Check[]; initialSongId?: string }) {
@@ -231,7 +259,7 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
           <AtelierOffline clip={lyricsClip} />
           <label>Картини<select value={lyricsLocal ? "local" : "cloud"} onChange={(event) => setLyricsLocal(event.target.value === "local")}><option value="local">Локално (ComfyUI, безплатно)</option><option value="cloud">В облака (по-хубави, платено)</option></select></label>
           {!lyricsLocal && <label>Таван на разхода <span>${budget.toFixed(2)}</span><input className="slider" type="range" min="0.1" max={Math.max(5, budget)} step="0.05" value={budget} onChange={(event) => setBudget(Number(event.target.value))} /></label>}
-          <label>Бележки към режисьора <span>по желание</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} placeholder="напр. селска кръчма, зимна вечер, топла жълта светлина" /></label></>}
+          <DirectorNotes songId={songId} kind="lyrics" mode="stills" notes={notes} setNotes={setNotes} /></>}
 
         {kind === "visualizer" && <>
           <p>Анимиран фон, визуализация, която реагира на музиката, заглавие и по желание текст на екрана. Без AI и без разходи.</p>
@@ -255,7 +283,7 @@ export function VideoPage({ apiOnline, checks, initialSongId }: { apiOnline: boo
           <label className="checkline"><input type="checkbox" checked={localOnly} onChange={(event) => setLocalOnly(event.target.checked)} /> Само локално и безплатно (ComfyUI, без облак)</label>
           <label className="checkline"><input type="checkbox" checked={onScreen} onChange={(event) => setOnScreen(event.target.checked)} /> Текст на екрана</label>
           {!localOnly && <label>Таван на разхода <span>${budget.toFixed(2)}</span><input className="slider" type="range" min="0.1" max={Math.max(5, budget)} step="0.05" value={budget} onChange={(event) => setBudget(Number(event.target.value))} /></label>}
-          <label>Бележки към режисьора <span>по желание</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} placeholder="напр. селска кръчма, зимна вечер, топла жълта светлина" /></label></>}
+          <DirectorNotes songId={songId} kind="atelier" mode={mode} notes={notes} setNotes={setNotes} /></>}
 
         <button className="primary-button large" disabled={action.disabled} onClick={action.run}>{action.icon}{action.label}</button>
         {!apiOnline && <p className="inline-notice">Backend е офлайн.</p>}</>}
