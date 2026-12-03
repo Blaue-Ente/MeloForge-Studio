@@ -34,6 +34,7 @@ from app.schemas import (
     RuntimeSettingsUpdate,
     SongRequest,
     StudioDraftRequest,
+    StyleMixRequest,
     TrendRequest,
     VideoRequest,
     VisualizerRequest,
@@ -81,6 +82,7 @@ from app.services.runtime_settings import (
 from app.services.secret_store import store_secret
 from app.services.song_package import PackageError, export_package
 from app.services.songs import finalize_song, finalize_voice_song, song_file
+from app.services.style_mix import blend_styles
 from app.services.trends import (
     GENRES,
     ChartTrack,
@@ -645,6 +647,16 @@ async def text_ai_use_local(model: str | None = Query(default=None, max_length=8
 @app.get("/api/v1/music/genres")
 async def music_genres():
     return {"genres": public_genres()}
+
+
+@app.post("/api/v1/music/style-mix")
+async def music_style_mix(request: StyleMixRequest):
+    """Main style with a share of a second one, plus duet and choir tags (computed, free)."""
+    main_genre = GENRES.get(request.main)
+    second = GENRES.get(request.second) if request.second else None
+    if not main_genre or (request.second and not second):
+        raise HTTPException(404, "Непознат жанр.")
+    return blend_styles(main_genre, second, request.share, request.duet, request.choir)
 
 
 @app.post("/api/v1/music/trends")

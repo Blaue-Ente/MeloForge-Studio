@@ -68,6 +68,14 @@ class LyricsDraftRequest(BaseModel):
     story: str = Field(default="", max_length=1500)
 
 
+class StyleMixRequest(BaseModel):
+    main: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
+    second: str = Field(default="", max_length=40, pattern=r"^[a-z0-9_-]*$")
+    share: float = Field(default=0.3, ge=0.1, le=0.5)
+    duet: bool = False
+    choir: Literal["none", "backing", "chorus"] = "none"
+
+
 class TrendRequest(BaseModel):
     genre: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
     language: Literal["bg", "en"] = "bg"
