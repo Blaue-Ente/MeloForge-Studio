@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { JobProgress, type Progress } from "./JobProgress";
-import { DEFAULT_MIX, StyleMixControls, type StyleMixValue, useStyleMix, withVoices } from "./StyleMix";
+import { DEFAULT_MIX, StyleMixControls, type StyleMixValue, blendBpm, fallbackVocalTags, useStyleMix, withVoices } from "./StyleMix";
 import { ArrowLeft, ArrowRight, Check, Clapperboard, Download, FolderOpen, Mic, Music2, Pencil, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 
 type Genre = { id: string; label: string; caption: string; bpm: [number, number]; mood: string };
@@ -33,6 +33,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
   const [language, setLanguage] = useState<"bg" | "en">("bg");
   const [title, setTitle] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [aiLyrics, setAiLyrics] = useState("");
   const [style, setStyle] = useState("");
   const [textAi, setTextAi] = useState<TextAi | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -59,8 +60,12 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
   const moodText = blend?.mood || genre?.mood || "";
 
   function changeMix(next: StyleMixValue) {
-    // A duet or choir changes how the text is split, so a written text no longer fits.
-    if (next.duet !== mix.duet || next.choir !== mix.choir) setLyrics("");
+    // A duet or choir changes how the text is split: an AI draft is dropped (the writer redoes it),
+    // but a text the person typed or edited is never thrown away.
+    if (next.duet !== mix.duet || next.choir !== mix.choir) {
+      if (lyrics.trim() && lyrics === aiLyrics) setLyrics("");
+      else if (lyrics.trim()) setNote(next.duet ? "Текстът ти е запазен. За дует отбележи частите, напр. [Verse 1 - male], [Verse 2 - female], [Chorus - duet]." : "Текстът ти е запазен; хорът и гласовете се задават в стила на песента.");
+    }
     if (next.duet) setSinger("male");
     // The writer's style text was made for the old mix: drop it so the song uses the mix shown on screen.
     if (next.second !== mix.second || next.share !== mix.share) setStyle("");
@@ -99,7 +104,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
         prompt: styleText.trim() || "song", story, genre: genre?.label || "", mood: moodText, language, duration_seconds: length,
         duet: mix.duet, choir: mix.choir,
       });
-      setLyrics(data.lyrics);
+      setLyrics(data.lyrics); setAiLyrics(data.lyrics);
       if (data.title && !title.trim()) setTitle(data.title);
       setStyle(data.style || "");
       setNote(`${data.warnings?.length ? `⚠ ${data.warnings.join(" ")} ` : ""}Написан от ${data.provider === "ollama" ? `локалния модел ${data.model} (безплатно)` : `${data.provider} · ${data.model}`}. Можеш да го промениш свободно.`);
@@ -117,11 +122,13 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
   async function createSong() {
     setBusy("song"); setError(""); setSong(null); setVoiceJob(null); setClip(null);
     const vocal = singer === "female" ? "female lead vocal" : "male lead vocal";
-    const voiceTags = mix.duet ? blend?.vocal_tags || ["male and female duet vocals"] : [vocal, ...(blend?.vocal_tags || [])];
+    const mixVoices = blend?.vocal_tags ?? fallbackVocalTags(mix.duet, mix.choir);
+    const voiceTags = mix.duet ? mixVoices : [vocal, ...mixVoices];
+    const bpm = mix.second ? blendBpm(blend) : null;
     try {
       const quote = await post<Job>("/api/v1/jobs/song/quote", {
         title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: withVoices(style || styleText || "song", voiceTags, mix.duet), genre: genre?.label || "",
-        mood: moodText, language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming",
+        mood: moodText, language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming", ...(bpm ? { bpm } : {}),
       });
       if (quote.quote_usd > 0) { setSong(quote); setStep(3); return; }  // paid engine: show the price and wait for a click
       setSong(await post<Job>(`/api/v1/jobs/${quote.id}/confirm`));
@@ -176,7 +183,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
         <p className="fast-label">Стил</p>
         <div className="chip-row">{QUICK_GENRES.map((id) => genres.find((g) => g.id === id)).filter(Boolean).map((g) => <button key={g!.id} className={genreId === g!.id ? "chip active" : "chip"} onClick={() => chooseGenre(g!.id)}>{g!.label}</button>)}
           <select className="chip-select" value={QUICK_GENRES.includes(genreId) ? "" : genreId} onChange={(event) => event.target.value && chooseGenre(event.target.value)}><option value="">Друг стил…</option>{genres.filter((g) => !QUICK_GENRES.includes(g.id)).map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select></div>
-        <StyleMixControls genres={genres} main={genreId} value={mix} onChange={changeMix} />
+        <StyleMixControls key={genreId} genres={genres} main={genreId} value={mix} onChange={changeMix} />
         {(mix.second || mix.duet || mix.choir !== "none") && styleText && <p className="style-mix-hint">Звучене: {styleText}</p>}
         <p className="fast-label">Дължина</p>
         <div className="chip-row">{LENGTHS.map((item) => <button key={item.id} className={length === item.id ? "chip active" : "chip"} onClick={() => { setLength(item.id); setLyrics(""); }}>{item.label} <small>{item.hint}</small></button>)}</div>
