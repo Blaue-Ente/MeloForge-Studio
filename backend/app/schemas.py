@@ -66,6 +66,8 @@ class LyricsDraftRequest(BaseModel):
     lyric_style: str = Field(default="", max_length=600)
     # Free text from the person: what the song is about, for whom, who is singing.
     story: str = Field(default="", max_length=1500)
+    duet: bool = False
+    choir: Literal["none", "backing", "chorus"] = "none"
 
 
 class StyleMixRequest(BaseModel):

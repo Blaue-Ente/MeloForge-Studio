@@ -82,6 +82,7 @@ def lyric_warnings(lyrics: str, duration_seconds: int) -> list[str]:
 def lyrics_writer_messages(
     *, prompt: str, genre: str, mood: str, language: str, duration_seconds: int, title: str = "",
     themes: list[str] | None = None, structure: str = "", lyric_style: str = "", story: str = "",
+    duet: bool = False, choir: str = "none",
 ) -> list[dict[str, str]]:
     """Prompt for an LLM that drafts singable, ACE-Step-tagged lyrics."""
     target_words = max(20, int(duration_seconds * 1.6))
@@ -115,6 +116,15 @@ def lyrics_writer_messages(
         user += f"\nSection order: {structure}"
     if lyric_style:
         user += f"\nLyric style: {lyric_style}"
+    if duet:
+        user += ("\nThis is a duet for a male and a female singer: name the singer in every section tag, e.g. "
+                 "[Verse 1 - male], [Verse 2 - female], [Chorus - duet]; give each verse to one voice and "
+                 "let them answer each other in the bridge.")
+    if choir == "chorus":
+        user += "\nA choir sings the chorus: tag those sections [Chorus - choir]."
+    elif choir == "backing":
+        user += ("\nA backing choir supports the song throughout: add short echo lines in brackets, "
+                 "e.g. (choir: ...), mostly in the chorus.")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
