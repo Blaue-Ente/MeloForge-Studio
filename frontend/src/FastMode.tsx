@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { JobProgress, type Progress } from "./JobProgress";
+import { DEFAULT_MIX, StyleMixControls, type StyleMixValue, useStyleMix, withVoices } from "./StyleMix";
 import { ArrowLeft, ArrowRight, Check, Clapperboard, Download, FolderOpen, Mic, Music2, Pencil, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 
 type Genre = { id: string; label: string; caption: string; bpm: [number, number]; mood: string };
@@ -50,8 +51,19 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     void api<{ voices: Voice[]; engine: { installed: boolean } }>("/api/v1/voices").then((d) => setVoices(d.engine.installed ? d.voices : [])).catch(() => undefined);
   }, []);
 
+  const [mix, setMix] = useState<StyleMixValue>(DEFAULT_MIX);
+  const blend = useStyleMix(genreId, mix);
   const genre = genres.find((g) => g.id === genreId);
   const finalJob = voiceJob || song;
+  const styleText = blend?.caption || genre?.caption || "";
+  const moodText = blend?.mood || genre?.mood || "";
+
+  function changeMix(next: StyleMixValue) {
+    // A duet or choir changes how the text is split, so a written text no longer fits.
+    if (next.duet !== mix.duet || next.choir !== mix.choir) setLyrics("");
+    if (next.duet) setSinger("male");
+    setMix(next);
+  }
 
   // Poll whichever job is running.
   useEffect(() => {
@@ -77,7 +89,8 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     setBusy("lyrics"); setError(""); setNote("");
     try {
       const data = await post<{ lyrics: string; title?: string; style?: string; provider: string; model: string; warnings: string[] }>("/api/v1/music/lyrics", {
-        prompt: `${genre?.caption || ""}`.trim() || "song", story, genre: genre?.label || "", mood: genre?.mood || "", language, duration_seconds: length,
+        prompt: styleText.trim() || "song", story, genre: genre?.label || "", mood: moodText, language, duration_seconds: length,
+        duet: mix.duet, choir: mix.choir,
       });
       setLyrics(data.lyrics);
       if (data.title && !title.trim()) setTitle(data.title);
@@ -97,10 +110,11 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
   async function createSong() {
     setBusy("song"); setError(""); setSong(null); setVoiceJob(null); setClip(null);
     const vocal = singer === "female" ? "female lead vocal" : "male lead vocal";
+    const voiceTags = mix.duet ? blend?.vocal_tags || ["male and female duet vocals"] : [vocal, ...(blend?.vocal_tags || [])];
     try {
       const quote = await post<Job>("/api/v1/jobs/song/quote", {
-        title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: `${style || genre?.caption || "song"}, ${vocal}`, genre: genre?.label || "",
-        mood: genre?.mood || "", language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming",
+        title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: withVoices(style || styleText || "song", voiceTags), genre: genre?.label || "",
+        mood: moodText, language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming",
       });
       if (quote.quote_usd > 0) { setSong(quote); setStep(3); return; }  // paid engine: show the price and wait for a click
       setSong(await post<Job>(`/api/v1/jobs/${quote.id}/confirm`));
@@ -155,6 +169,8 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
         <p className="fast-label">Стил</p>
         <div className="chip-row">{QUICK_GENRES.map((id) => genres.find((g) => g.id === id)).filter(Boolean).map((g) => <button key={g!.id} className={genreId === g!.id ? "chip active" : "chip"} onClick={() => setGenreId(g!.id)}>{g!.label}</button>)}
           <select className="chip-select" value={QUICK_GENRES.includes(genreId) ? "" : genreId} onChange={(event) => event.target.value && setGenreId(event.target.value)}><option value="">Друг стил…</option>{genres.filter((g) => !QUICK_GENRES.includes(g.id)).map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select></div>
+        <StyleMixControls genres={genres} main={genreId} value={mix} onChange={changeMix} />
+        {(mix.second || mix.duet || mix.choir !== "none") && styleText && <p className="style-mix-hint">Звучене: {styleText}</p>}
         <p className="fast-label">Дължина</p>
         <div className="chip-row">{LENGTHS.map((item) => <button key={item.id} className={length === item.id ? "chip active" : "chip"} onClick={() => { setLength(item.id); setLyrics(""); }}>{item.label} <small>{item.hint}</small></button>)}</div>
         <p className="fast-label">Език</p>
@@ -177,12 +193,12 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
 
       {step === 2 && <>
         <h2>Кой да я изпее?</h2>
-        <div className="choice-grid">
+        {mix.duet ? <div className="fast-callout"><b>Дует: мъжки и женски AI глас{mix.choir !== "none" ? ", с хор" : ""}.</b><p>Куплетите са разделени между двата гласа, припевът е общ. Махни отметката „Дует“ на първата стъпка, за да избереш един глас.</p></div> : <div className="choice-grid">
           <button className={singer === "male" ? "choice active" : "choice"} onClick={() => setSinger("male")}><Music2 size={20} /><b>Мъжки AI глас</b><small>ACE-Step</small></button>
           <button className={singer === "female" ? "choice active" : "choice"} onClick={() => setSinger("female")}><Music2 size={20} /><b>Женски AI глас</b><small>ACE-Step</small></button>
           {voices.map((voice) => <button key={voice.id} className={singer === `voice:${voice.id}` ? "choice active" : "choice"} onClick={() => setSinger(`voice:${voice.id}`)}><Mic size={20} /><b>{voice.name}</b><small>клониран глас · +5–10 мин.</small></button>)}
-        </div>
-        {voices.length === 0 && <p className="fast-hint">Искаш песента с твоя глас? Запиши го веднъж в Music Studio → „Изпей с моя глас“ и ще се появи тук.</p>}
+        </div>}
+        {!mix.duet && voices.length === 0 && <p className="fast-hint">Искаш песента с твоя глас? Запиши го веднъж в Music Studio → „Изпей с моя глас“ и ще се появи тук.</p>}
       </>}
 
       {step === 3 && <>
