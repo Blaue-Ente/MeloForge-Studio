@@ -25,6 +25,7 @@ from app.schemas import (
     AtelierVideoRequest,
     ChatRequest,
     ComposeRequest,
+    DirectorNoteRequest,
     ElevenLabsImport,
     ElevenLabsKey,
     EngineChoice,
@@ -57,6 +58,7 @@ from app.services.ace_step import list_models as ace_step_models
 from app.services.ace_step import song_status as ace_step_song_status
 from app.services.ace_step import submit_song as ace_step_submit_song
 from app.services.composer import compose_song_video, lyrics_path, output_path
+from app.services.director_note import clean_note, director_note_messages
 from app.services.hardware import get_hardware_status, local_tool_status
 from app.services.lyrics import (
     clean_generated_lyrics,
@@ -657,6 +659,33 @@ async def music_style_mix(request: StyleMixRequest):
     if not main_genre or (request.second and not second):
         raise HTTPException(404, "Непознат жанр.")
     return blend_styles(main_genre, second, request.share, request.duet, request.choir)
+
+
+@app.post("/api/v1/music/director-note")
+async def music_director_note(request: DirectorNoteRequest):
+    """A short Bulgarian note for the clip director, from the song's lyrics (one cheap text call)."""
+    song = jobs.get(request.song_job_id)
+    if not song:
+        raise HTTPException(404, "Песента не е намерена.")
+    payload = song.payload or {}
+    lyrics = (song.result or {}).get("lyrics") or payload.get("lyrics") or ""
+    messages = director_note_messages(lyrics=lyrics, title=payload.get("title", ""), genre=payload.get("genre", ""),
+                                      mood=payload.get("mood", ""), kind=request.kind, mode=request.mode)
+    provider = request.provider or (settings.lyrics_provider if settings.lyrics_provider != "auto" else None)
+    chat_request = ChatRequest(messages=messages, provider=provider, max_output_tokens=200)
+    try:
+        selected, decision = choose_provider(chat_request, settings)
+        result = await create_chat_completion(selected, messages, chat_request.max_output_tokens)
+    except RoutingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+    except httpx.HTTPError as exc:
+        logger.error("Director note failed (%s)", type(exc).__name__)
+        raise HTTPException(502, "AI доставчикът не отговори. Опитай пак.") from exc
+    notes = clean_note(result.get("content") or "")
+    if not notes:
+        raise HTTPException(502, "AI не върна бележка. Опитай пак.")
+    return {"notes": notes, "provider": selected.name, "model": selected.model,
+            "estimated_cost_usd": decision.get("estimated_cost_usd") or 0.0}
 
 
 @app.post("/api/v1/music/trends")
