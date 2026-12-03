@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import AnyHttpUrl, BaseModel, Field
 
+# Song languages ACE-Step 1.5 sings well enough for us (its VALID_LANGUAGES has all of them).
+SongLanguage = Literal["bg", "en", "sr", "hr", "el", "ro", "tr"]
 ProviderName = Literal["ollama", "openrouter", "novita", "nvidia", "huggingface", "custom"]
 
 
@@ -37,7 +39,11 @@ class SongRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=1200)
     genre: str = Field(default="", max_length=80)
     mood: str = Field(default="", max_length=80)
-    language: Literal["bg", "en"] = "bg"
+    language: SongLanguage = "bg"
+    # Duet marker for the lyric timing; the duet itself is in the lyrics tags and the caption.
+    duet: bool = False
+    # Bilingual duet: the female voice sings in this language; empty = the song language.
+    duet_language: SongLanguage | Literal[""] = ""
     duration_seconds: int = Field(default=45, ge=10, le=600)
     lyrics: str = Field(default="", max_length=10000)
     instrumental: bool = False
@@ -56,7 +62,7 @@ class LyricsDraftRequest(BaseModel):
     title: str = Field(default="", max_length=120)
     genre: str = Field(default="", max_length=80)
     mood: str = Field(default="", max_length=80)
-    language: Literal["bg", "en"] = "bg"
+    language: SongLanguage = "bg"
     duration_seconds: int = Field(default=90, ge=10, le=600)
     provider: ProviderName | None = None
     max_cost_usd: float | None = Field(default=None, ge=0, le=100)
@@ -67,6 +73,8 @@ class LyricsDraftRequest(BaseModel):
     # Free text from the person: what the song is about, for whom, who is singing.
     story: str = Field(default="", max_length=1500)
     duet: bool = False
+    # Bilingual duet: the female voice sings in this language; empty = the song language.
+    duet_language: SongLanguage | Literal[""] = ""
     choir: Literal["none", "backing", "chorus"] = "none"
 
 
@@ -87,7 +95,7 @@ class StyleMixRequest(BaseModel):
 
 class TrendRequest(BaseModel):
     genre: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
-    language: Literal["bg", "en"] = "bg"
+    language: SongLanguage = "bg"
     analyze: bool = True
     refresh: bool = False
     provider: ProviderName | None = None

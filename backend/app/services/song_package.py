@@ -13,6 +13,7 @@ import shutil
 from pathlib import Path
 
 from app.services import jobs
+from app.services.lyrics import whisper_language
 from app.services.mastering import probe_duration
 from app.services.songs import song_dir
 
@@ -104,7 +105,7 @@ def ensure_lyric_timing(job_id: str) -> bool:
     if not lyrics or lyrics == "[Instrumental]" or not (folder / "vocals.wav").is_file():
         return False
     timed = arrangement.time_lyrics(lyrics, folder / "vocals.wav", probe_duration(folder / "master.wav"),
-                                    language=job.payload.get("language") or "bg", cache=folder / "whisper-words-v2.json")
+                                    language=whisper_language(job.payload), cache=folder / "whisper-words-v2.json")
     target.write_text(json.dumps(arrangement.lyric_timing(timed), ensure_ascii=False, indent=2), encoding="utf-8")
     return True
 

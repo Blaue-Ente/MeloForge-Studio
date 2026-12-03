@@ -16,7 +16,23 @@ _TAG = re.compile(r"^\s*\[[^\]\n]{1,60}\]\s*$", re.M)
 _MAX_WORDS_PER_SECOND = 2.6
 _MIN_WORDS_PER_SECOND = 0.6
 
-LANGUAGE_NAMES = {"bg": "Bulgarian", "en": "English"}
+LANGUAGE_NAMES = {
+    "bg": "Bulgarian", "en": "English", "sr": "Serbian", "hr": "Croatian",
+    "el": "Greek", "ro": "Romanian", "tr": "Turkish",
+}
+# Most Serbian pop and folk lyrics online are written in Latin script; ask for it explicitly.
+_SCRIPT_NOTES = {"sr": "Write Serbian in Latin script."}
+
+
+def bilingual_duet(payload: dict) -> bool:
+    """A duet whose female voice sings in a second language."""
+    second = payload.get("duet_language") or ""
+    return bool(payload.get("duet")) and bool(second) and second != (payload.get("language") or "bg")
+
+
+def whisper_language(payload: dict) -> str:
+    """Language for the lyric timing: auto-detect ("") for a bilingual duet, else the song language."""
+    return "" if bilingual_duet(payload) else (payload.get("language") or "bg")
 
 
 def has_structure_tags(lyrics: str) -> bool:
@@ -82,7 +98,7 @@ def lyric_warnings(lyrics: str, duration_seconds: int) -> list[str]:
 def lyrics_writer_messages(
     *, prompt: str, genre: str, mood: str, language: str, duration_seconds: int, title: str = "",
     themes: list[str] | None = None, structure: str = "", lyric_style: str = "", story: str = "",
-    duet: bool = False, choir: str = "none",
+    duet: bool = False, choir: str = "none", duet_language: str = "",
 ) -> list[dict[str, str]]:
     """Prompt for an LLM that drafts singable, ACE-Step-tagged lyrics."""
     target_words = max(20, int(duration_seconds * 1.6))
@@ -116,10 +132,21 @@ def lyrics_writer_messages(
         user += f"\nSection order: {structure}"
     if lyric_style:
         user += f"\nLyric style: {lyric_style}"
-    if duet:
+    two_languages = bilingual_duet({"duet": duet, "language": language, "duet_language": duet_language})
+    if two_languages:
+        second_name = LANGUAGE_NAMES.get(duet_language, duet_language)
+        user += (f"\nThis is a bilingual duet: the male voice sings in {language_name}, the female voice sings in "
+                 f"{second_name}. Name the singer and the language in every verse tag, e.g. "
+                 f"[Verse 1 - male, {language_name}], [Verse 2 - female, {second_name}]; write each verse in its "
+                 f"singer's language. Both sing the chorus together in {language_name}: tag it [Chorus - duet] and "
+                 f"write it only in {language_name}. In the bridge they answer each other, each in their own language.")
+    elif duet:
         user += ("\nThis is a duet for a male and a female singer: name the singer in every section tag, e.g. "
                  "[Verse 1 - male], [Verse 2 - female], [Chorus - duet]; give each verse to one voice and "
                  "let them answer each other in the bridge.")
+    notes = {_SCRIPT_NOTES[code] for code in (language, duet_language if two_languages else "") if code in _SCRIPT_NOTES}
+    if notes:
+        user += "\n" + " ".join(sorted(notes))
     if choir == "chorus":
         user += "\nA choir sings the chorus: tag those sections [Chorus - choir]."
     elif choir == "backing":

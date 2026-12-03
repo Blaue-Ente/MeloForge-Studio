@@ -557,7 +557,7 @@ def local_llm_spec(model: str):
 async def draft_lyrics(request: LyricsDraftRequest):
     """Draft ACE-Step-tagged lyrics with the routed LLM (local first, budget-gated cloud)."""
     await asyncio.to_thread(local_llm.auto_enable, settings)
-    messages = lyrics_writer_messages(prompt=request.prompt, genre=request.genre, mood=request.mood, language=request.language, duration_seconds=request.duration_seconds, title=request.title, themes=request.themes, structure=request.structure, lyric_style=request.lyric_style, story=request.story, duet=request.duet, choir=request.choir)
+    messages = lyrics_writer_messages(prompt=request.prompt, genre=request.genre, mood=request.mood, language=request.language, duration_seconds=request.duration_seconds, title=request.title, themes=request.themes, structure=request.structure, lyric_style=request.lyric_style, story=request.story, duet=request.duet, choir=request.choir, duet_language=request.duet_language)
     # Song text quality matters and a cloud draft costs about a tenth of a cent: when a cloud model
     # is connected, lyrics use it even in local-first mode (unless a provider is picked explicitly).
     # Only a cloud model that can really be used (key, model, price) takes over; otherwise the
