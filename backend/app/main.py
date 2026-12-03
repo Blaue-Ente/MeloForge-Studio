@@ -1414,6 +1414,28 @@ async def atelier_video_models():
         raise _atelier_error(exc) from exc
 
 
+@app.get("/api/v1/atelier/singers")
+async def atelier_singers():
+    """Singers from Atelier's library, for the clip form."""
+    try:
+        return {"singers": await atelier.singers(settings.atelier_base_url)}
+    except atelier.AtelierError as exc:
+        if exc.status == 503:
+            raise HTTPException(503, "Atelier не работи.") from exc
+        raise _atelier_error(exc) from exc
+
+
+@app.get("/api/v1/atelier/lipsync-models")
+async def atelier_lipsync_models():
+    """Lip-sync models Atelier can use for singing shots, with the price of 5 s."""
+    try:
+        return {"models": await atelier.lipsync_models(settings.atelier_base_url)}
+    except atelier.AtelierError as exc:
+        if exc.status == 503:
+            raise HTTPException(503, "Atelier не работи.") from exc
+        raise _atelier_error(exc) from exc
+
+
 @app.post("/api/v1/atelier/musicvideo/{project}/open")
 async def atelier_open_clip(project: str):
     """Open the clip in Atelier's web UI; edits happen there."""
