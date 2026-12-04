@@ -12,6 +12,13 @@ def test_server_names_from_addresses():
     assert mb.server_for("http://127.0.0.1:8001") is None
 
 
+def test_lipsync_server_is_priced_like_atelier_prices_it():
+    # Atelier's copy of this file records lip-sync jobs as "lipsync"; both apps must price them the same.
+    assert mb.server_for("https://ws--lipsync-api.us-east.modal.run/v1/lipsync/generate") == "lipsync"
+    assert mb.SERVERS["lipsync"] == (1.95, 180)
+    assert mb.job_cost("lipsync", 240) == pytest.approx((240 + 180) / 3600 * 1.95, abs=1e-4)
+
+
 def test_jobs_sharing_a_warm_gpu_are_not_counted_twice(monkeypatch):
     now = time.time()
     entries = [
