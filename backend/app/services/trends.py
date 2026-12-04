@@ -20,6 +20,8 @@ from pathlib import Path
 
 import httpx
 
+from app.services.lyrics import LANGUAGE_NAMES
+
 DEEZER = "https://api.deezer.com"
 CACHE_SECONDS = 6 * 3600
 
@@ -185,7 +187,7 @@ def analysis_messages(genre: GenrePreset, tracks: list[ChartTrack], stats: dict,
     user = (
         f"Genre: {genre.label} ({genre.id}). Baseline sound: {genre.caption}.\n"
         f"Chart statistics: {json.dumps(stats, ensure_ascii=False)}\n"
-        f"Requested language for themes/summary: {'Bulgarian' if language == 'bg' else 'English'}\n"
+        f"Requested language for themes/summary: {LANGUAGE_NAMES.get(language, 'English')}\n"
         f"Current chart:\n{listing}"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]

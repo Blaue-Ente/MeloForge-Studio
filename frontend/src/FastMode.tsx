@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { JobProgress, type Progress } from "./JobProgress";
 import { DEFAULT_MIX, StyleMixControls, type StyleMixValue, blendBpm, fallbackVocalTags, useStyleMix, withVoices } from "./StyleMix";
+import { SONG_LANGUAGES, type SongLanguage, duetLanguageFields } from "./languages";
 import { ArrowLeft, ArrowRight, Check, Clapperboard, Download, FolderOpen, Mic, Music2, Pencil, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 
 type Genre = { id: string; label: string; caption: string; bpm: [number, number]; mood: string };
@@ -30,7 +31,8 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
   const [genres, setGenres] = useState<Genre[]>([]);
   const [story, setStory] = useState("");
   const [genreId, setGenreId] = useState("pop");
-  const [language, setLanguage] = useState<"bg" | "en">("bg");
+  const [language, setLanguage] = useState<SongLanguage>("bg");
+  const [duetLanguage, setDuetLanguage] = useState<SongLanguage | "">("");
   const [title, setTitle] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [aiLyrics, setAiLyrics] = useState("");
@@ -67,6 +69,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
       else if (lyrics.trim()) setNote(next.duet ? "Текстът ти е запазен. За дует отбележи частите, напр. [Verse 1 - male], [Verse 2 - female], [Chorus - duet]." : "Текстът ти е запазен; хорът и гласовете се задават в стила на песента.");
     }
     if (next.duet) setSinger("male");
+    if (!next.duet) setDuetLanguage("");
     // The writer's style text was made for the old mix: drop it so the song uses the mix shown on screen.
     if (next.second !== mix.second || next.share !== mix.share) setStyle("");
     setMix(next);
@@ -102,7 +105,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     try {
       const data = await post<{ lyrics: string; title?: string; style?: string; provider: string; model: string; warnings: string[] }>("/api/v1/music/lyrics", {
         prompt: styleText.trim() || "song", story, genre: genre?.label || "", mood: moodText, language, duration_seconds: length,
-        duet: mix.duet, choir: mix.choir,
+        ...duetLanguageFields(mix.duet, duetLanguage), choir: mix.choir,
       });
       setLyrics(data.lyrics); setAiLyrics(data.lyrics);
       if (data.title && !title.trim()) setTitle(data.title);
@@ -128,7 +131,7 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
     try {
       const quote = await post<Job>("/api/v1/jobs/song/quote", {
         title: title.trim() || story.split(/[.!?\n]/)[0].split(/\s+/).slice(0, 5).join(" "), prompt: withVoices(style || styleText || "song", voiceTags, mix.duet), genre: genre?.label || "",
-        mood: moodText, language, duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming", ...(bpm ? { bpm } : {}),
+        mood: moodText, language, ...duetLanguageFields(mix.duet, duetLanguage), duration_seconds: length, lyrics, instrumental: false, master_preset: "streaming", ...(bpm ? { bpm } : {}),
       });
       if (quote.quote_usd > 0) { setSong(quote); setStep(3); return; }  // paid engine: show the price and wait for a click
       setSong(await post<Job>(`/api/v1/jobs/${quote.id}/confirm`));
@@ -188,7 +191,11 @@ export function FastMode({ apiOnline, onOpenStudio }: { apiOnline: boolean; onOp
         <p className="fast-label">Дължина</p>
         <div className="chip-row">{LENGTHS.map((item) => <button key={item.id} className={length === item.id ? "chip active" : "chip"} onClick={() => { setLength(item.id); setLyrics(""); }}>{item.label} <small>{item.hint}</small></button>)}</div>
         <p className="fast-label">Език</p>
-        <div className="chip-row"><button className={language === "bg" ? "chip active" : "chip"} onClick={() => { setLanguage("bg"); setLyrics(""); }}>Български</button><button className={language === "en" ? "chip active" : "chip"} onClick={() => { setLanguage("en"); setLyrics(""); }}>English</button></div>
+        <div className="chip-row">{SONG_LANGUAGES.map((item) => <button key={item.id} className={language === item.id ? "chip active" : "chip"} onClick={() => { setLanguage(item.id); if (duetLanguage === item.id) setDuetLanguage(""); setLyrics(""); }}>{item.label}</button>)}</div>
+        {mix.duet && <>
+          <p className="fast-label">Женският глас пее на <span>мъжкият и припевът са на езика отгоре</span></p>
+          <div className="chip-row"><button className={duetLanguage === "" ? "chip active" : "chip"} onClick={() => { setDuetLanguage(""); setLyrics(""); }}>Същия език</button>{SONG_LANGUAGES.filter((item) => item.id !== language).map((item) => <button key={item.id} className={duetLanguage === item.id ? "chip active" : "chip"} onClick={() => { setDuetLanguage(item.id); setLyrics(""); }}>{item.label}</button>)}</div>
+        </>}
       </>}
 
       {step === 1 && <>

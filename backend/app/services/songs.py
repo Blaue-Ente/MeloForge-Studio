@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app.services import jobs
 from app.services.composer import _download, _safe_asset_url
+from app.services.lyrics import whisper_language
 from app.services.mastering import master_track
 
 SONG_FILES = {
@@ -120,7 +121,7 @@ def finalize_voice_song(job_id: str, source_job_id: str, voice: dict, voice_b: d
     keyscale = metadata.get("keyscale") or source.payload.get("key_scale") or ""
     stats = sing_arrangement(
         source_audio=audio, voices=voices, output_dir=folder, parts=parts, lyrics=lyrics,
-        language=source.payload.get("language") or "bg", quality=payload.get("quality", "balanced"),
+        language=whisper_language(source.payload), quality=payload.get("quality", "balanced"),
         vocal_gain_db=float(payload.get("vocal_gain_db", 0.0)), line_parts=line_parts, on_progress=on_progress,
         harmony=payload.get("harmony", "third"), keyscale=keyscale,
     )
