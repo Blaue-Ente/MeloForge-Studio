@@ -13,6 +13,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.services.downloads import DownloadTooLarge, download_file
+
 # LTX wants sides divisible by 32 and at most 1280 px.
 SIZES = {
     "1280*720": (1280, 704), "720*1280": (704, 1280), "1920*1080": (1280, 704), "1080*1920": (704, 1280),
@@ -85,19 +87,13 @@ def video_url(config: ModalVideoConfig, value: str) -> str:
 
 
 def download(config: ModalVideoConfig, value: str, target: Path) -> Path:
+    """Parallel byte ranges, each resumed after a cut: one stream from Modal is slow and can be
+    cut off. Redirects are not followed, so the key stays with the configured endpoint."""
     url = video_url(config, value)
-    target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(".part")
-    total = 0
-    with httpx.Client(timeout=httpx.Timeout(300.0, connect=20.0), follow_redirects=False) as client, client.stream(
-        "GET", url, headers={"Authorization": f"Bearer {config.api_key}"}
-    ) as response:
-        response.raise_for_status()
-        with part.open("wb") as output:
-            for chunk in response.iter_bytes(1024 * 1024):
-                total += len(chunk)
-                if total > MAX_BYTES:
-                    raise ValueError("Modal video file is larger than 1 GB")
-                output.write(chunk)
+    try:
+        download_file(url, part, headers={"Authorization": f"Bearer {config.api_key}"}, max_bytes=MAX_BYTES)
+    except DownloadTooLarge as exc:
+        raise ValueError("Modal video file is larger than 1 GB") from exc
     part.replace(target)
     return target

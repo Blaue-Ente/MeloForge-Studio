@@ -21,6 +21,7 @@ SONG_FILES = {
     "vocals": ("vocals.wav", "audio/wav"),
     "instrumental": ("instrumental.wav", "audio/wav"),
 }
+_RAW_SUFFIXES = {".mp3", ".wav", ".flac"}
 
 
 def song_dir(job_id: str) -> Path:
@@ -30,7 +31,9 @@ def song_dir(job_id: str) -> Path:
 def raw_audio_path(job_id: str) -> Path | None:
     folder = song_dir(job_id)
     for candidate in sorted(folder.glob("raw.*")):
-        return candidate
+        # Skip an unfinished download (raw.wav.part and its range pieces raw.wav.part.<first>-<last>).
+        if candidate.suffix in _RAW_SUFFIXES and candidate.is_file():
+            return candidate
     return None
 
 
@@ -52,7 +55,7 @@ def _raw_suffix(audio_url: str) -> str:
     # ACE-Step serves files as /v1/audio?path=<local file>; the extension lives in the query.
     candidate = (parse_qs(parsed.query).get("path") or [parsed.path])[0]
     suffix = Path(candidate).suffix.lower()
-    return suffix if suffix in {".mp3", ".wav", ".flac"} else ".mp3"
+    return suffix if suffix in _RAW_SUFFIXES else ".mp3"
 
 
 def finalize_song(job_id: str, *, ace_step_base_url: str, ace_step_api_key: str) -> dict:
