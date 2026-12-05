@@ -7,9 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
-import httpx
-
 from app.services import jobs
+from app.services.downloads import DownloadTooLarge, download_file
 from app.services.mastering import probe_duration
 from app.services.visualizer import lyric_chains, lyric_timeline, timed_lyric_timeline
 
@@ -33,21 +32,13 @@ def _safe_asset_url(url: str, trusted_base: str, *, cloud_media: bool = False) -
 
 
 def _download(url: str, target: Path, *, api_key: str = "") -> None:
+    """Parallel byte ranges, each resumed after a cut (see ``downloads``); redirects are not
+    followed, so the key only reaches ``url``'s host."""
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    total = 0
-    with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0), follow_redirects=False) as client, client.stream(
-        "GET", url, headers=headers
-    ) as response:
-        response.raise_for_status()
-        length = response.headers.get("content-length")
-        if length and int(length) > _MAX_DOWNLOAD_BYTES:
-            raise ValueError("Generated media is larger than the 1 GB assembly limit.")
-        with target.open("wb") as output:
-            for chunk in response.iter_bytes(1024 * 1024):
-                total += len(chunk)
-                if total > _MAX_DOWNLOAD_BYTES:
-                    raise ValueError("Generated media is larger than the 1 GB assembly limit.")
-                output.write(chunk)
+    try:
+        download_file(url, target, headers=headers, max_bytes=_MAX_DOWNLOAD_BYTES)
+    except DownloadTooLarge as exc:
+        raise ValueError("Generated media is larger than the 1 GB assembly limit.") from exc
 
 
 def output_path(job_id: str, aspect: str) -> Path:
