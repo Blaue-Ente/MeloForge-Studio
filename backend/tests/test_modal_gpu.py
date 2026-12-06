@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -246,6 +247,66 @@ def test_a_song_unknown_to_ace_step_fails_instead_of_running_forever(monkeypatch
     song = jobs.create("song", {"prompt": "x"}, 0.1)
     jobs.update(song.id, status="running", provider_task_id="ace-gone")
     assert asyncio.run(main.get_job(song.id))["status"] == "failed"
+
+
+def _ace_answers(monkeypatch, entry):
+    """The fake ACE-Step server answers every status poll with ``entry``; returns the polls it got."""
+    polls = []
+
+    def handler(request):
+        polls.append(request.url.path)
+        return httpx.Response(200, json={"data": [{"task_id": "ace-1", **entry}], "code": 200})
+
+    _fake_async_client(monkeypatch, ace_step, handler)
+    return polls
+
+
+def _running_song(minutes_ago=1, **payload):
+    started = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
+    song = jobs.create("song", {"prompt": "x", "started_at": started, **payload}, 0.1)
+    return jobs.update(song.id, status="running", provider_task_id="ace-1")
+
+
+def test_a_song_lost_in_a_server_restart_fails_on_the_first_poll(monkeypatch, tmp_path):
+    # What ACE-Step really answers for a task it does not know: 200, status 0 and an empty result.
+    # Taken for "still running", it was polled for over an hour and kept the paid GPU awake.
+    from app import modal_budget
+
+    _remote_ace(monkeypatch, tmp_path)
+    _ace_answers(monkeypatch, {"result": "[]", "status": 0})
+    entry = modal_budget.start("acestep-15", 300, app="meloforge")
+    song = _running_song(_modal_gpu=True, _budget_entry=entry)
+    result = asyncio.run(main.get_job(song.id))
+    assert result["status"] == "failed" and "рестартиран" in result["error"]
+    assert main._modal_gpu_busy() is None  # the song can be started again at once
+    entries = json.loads(Path(os.environ["MODAL_BUDGET_LEDGER"]).read_text(encoding="utf-8"))
+    assert [e["end"] is not None for e in entries if e.get("id") == entry] == [True]
+
+
+def test_a_song_still_waiting_in_ace_step_keeps_running(monkeypatch, tmp_path):
+    _remote_ace(monkeypatch, tmp_path)
+    waiting = [{"file": "", "status": 0, "progress": 0.0, "stage": "queued"}]
+    _ace_answers(monkeypatch, {"result": json.dumps(waiting), "status": 0})
+    song = _running_song(_modal_gpu=True)
+    assert asyncio.run(main.get_job(song.id))["status"] == "running"
+
+
+def test_an_old_modal_song_is_given_up_without_waking_the_gpu(monkeypatch, tmp_path):
+    _remote_ace(monkeypatch, tmp_path)
+    polls = _ace_answers(monkeypatch, {"result": json.dumps([{"stage": "Generating music...", "progress": 0.5}]), "status": 0})
+    song = _running_song(minutes_ago=31, _modal_gpu=True)
+    result = asyncio.run(main.get_job(song.id))
+    assert result["status"] == "failed" and "30 минути" in result["error"]
+    assert polls == []
+
+
+def test_a_slow_song_on_the_own_computer_is_not_given_up(monkeypatch, tmp_path):
+    _remote_ace(monkeypatch, tmp_path)
+    monkeypatch.setattr(main.settings, "ace_step_base_url", "http://127.0.0.1:8001")
+    polls = _ace_answers(monkeypatch, {"result": json.dumps([{"stage": "Generating music...", "progress": 0.5}]), "status": 0})
+    song = _running_song(minutes_ago=90)
+    assert asyncio.run(main.get_job(song.id))["status"] == "running"
+    assert polls == ["/query_result"]
 
 
 def test_a_paid_song_submit_is_not_sent_twice_after_a_timeout(monkeypatch):

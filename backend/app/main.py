@@ -833,7 +833,13 @@ async def get_job(job_id: str):
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(404, "Задачата не е намерена.")
-    if job.kind == "song" and job.status == "running" and job.provider_task_id:
+    if (job.kind == "song" and job.status == "running" and job.provider_task_id and job.payload.get("_modal_gpu")
+            and _older_than(job.payload.get("started_at"), MODAL_SONG_MAX_SECONDS)):
+        # Not even one more poll: it would wake the paid GPU, or keep it awake.
+        job = jobs.update(job.id, status="failed", error=(
+            "Песента не е готова 30 минути след пускането. MeloForge спря да чака, за да не се плаща празна видеокарта. "
+            "Пусни песента отново.")) or job
+    elif job.kind == "song" and job.status == "running" and job.provider_task_id:
         try:
             provider_result = await ace_step_song_status(_ace_step_config(), job.provider_task_id)
             if provider_result["status"] == 1:
@@ -934,6 +940,9 @@ async def job_video(job_id: str):
 
 
 SONG_MAX_SECONDS = 3600
+# A song takes 1-3 minutes on the Modal GPU. The server sleeps 5 minutes after the last poll and
+# forgets its songs, so one this old cannot be fetched any more either.
+MODAL_SONG_MAX_SECONDS = 1800
 
 
 def _older_than(stamp: str | None, seconds: float) -> bool:
