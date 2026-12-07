@@ -101,6 +101,10 @@ async def song_status(config: AceStepConfig, task_id: str) -> dict:
     if isinstance(result, dict):
         result = [result]
     first = result[0] if isinstance(result, list) and result and isinstance(result[0], dict) else {}
+    if not first and int(task.get("status", 0)) == 0:
+        # ACE-Step keeps tasks in memory only. One it does not know (the server restarted) comes back
+        # as status 0 with an empty result; a waiting or running task always has an entry.
+        raise ValueError("ACE-Step task was not found")
     file_value = first.get("file") or first.get("audio_url")
     audio_url = None
     if isinstance(file_value, str) and file_value:
